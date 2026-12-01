@@ -38,21 +38,38 @@ def _split_message(text: str, limit: int = TELEGRAM_MAX_LEN) -> list[str]:
     return chunks
 
 
-def send_telegram(text: str):
-    """發送 Telegram 訊息：超長自動分段；Markdown 解析失敗（如股名含 _ *）時改純文字重送。"""
+def _post_with_retry(url: str, payload: dict, attempts: int = 3, wait: float = 3.0):
+    """網路瞬斷（Connection reset、逾時）時自動重試；全部失敗回 None，不讓整個流程當掉。"""
+    import time
+    for k in range(1, attempts + 1):
+        try:
+            return requests.post(url, json=payload, timeout=15)
+        except requests.RequestException as e:
+            print(f"⚠️ Telegram 連線失敗（第 {k}/{attempts} 次）：{e}", file=sys.stderr)
+            if k < attempts:
+                time.sleep(wait * k)
+    return None
+
+
+def send_telegram(text: str) -> bool:
+    """發送 Telegram 訊息：超長自動分段；Markdown 解析失敗（如股名含 _ *）時改純文字重送；
+    網路瞬斷自動重試 3 次。回傳是否全部送達（失敗不拋例外，後續推播照常進行）。"""
     url = TELEGRAM_API.format(token=os.environ["TELEGRAM_BOT_TOKEN"])
+    ok_all = True
     for chunk in _split_message(text):
         payload = {
             "chat_id": os.environ["TELEGRAM_CHAT_ID"],
             "text": chunk,
             "parse_mode": "Markdown",
         }
-        r = requests.post(url, json=payload, timeout=10)
-        if not r.ok and "parse" in r.text.lower():
+        r = _post_with_retry(url, payload)
+        if r is not None and not r.ok and "parse" in r.text.lower():
             payload.pop("parse_mode")
-            r = requests.post(url, json=payload, timeout=10)
-        if not r.ok:
-            print(f"Telegram 送失敗: {r.text}", file=sys.stderr)
+            r = _post_with_retry(url, payload)
+        if r is None or not r.ok:
+            ok_all = False
+            print(f"❌ Telegram 送失敗: {r.text if r is not None else '網路連線失敗'}", file=sys.stderr)
+    return ok_all
 
 
 def _trend_emoji(chg: float) -> str:

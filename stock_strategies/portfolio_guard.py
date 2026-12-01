@@ -128,6 +128,11 @@ def allocate_buy_signals(
         arch_used[arch] = arch_used.get(arch, 0.0) + (val / total_capital * 100.0 if total_capital > 0 else 0.0)
 
     for r in buy_results:
+        notes = r.get("risk_notes")
+        if isinstance(notes, str):  # 從 Google Sheets 讀回的是「 / 」串起來的文字
+            r["risk_notes"] = [n.strip() for n in notes.split(" / ") if n.strip()]
+        elif not isinstance(notes, list):
+            r["risk_notes"] = []
         arch = str(r.get("strategy_id", "archetype_growth"))
         raw_pos = float(r.get("position_size_pct", 15.0))
         rem_arch = max(0.0, max_archetype_exposure_pct - arch_used.get(arch, 0.0))

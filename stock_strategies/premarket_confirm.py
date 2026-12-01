@@ -42,7 +42,9 @@ def latest_batch(signals: list[dict]) -> tuple[str, list[dict]]:
         sid = str(s.get("stock_id", "")).strip()
         if str(s.get("date", "")) == day and sid not in seen:
             seen.add(sid)
-            batch.append({**s, "name": md_safe(s.get("name", ""))})
+            notes = s.get("risk_notes", "")
+            notes = [n.strip() for n in notes.split(" / ") if n.strip()] if isinstance(notes, str) else list(notes or [])
+            batch.append({**s, "name": md_safe(s.get("name", "")), "risk_notes": notes})
     return day, batch
 
 
