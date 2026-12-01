@@ -100,26 +100,57 @@ def audit_from_screenshot(image_path: str | pathlib.Path, want_sync: bool = Fals
         return audit_positions(positions, save=False, header_note=f"⚠️ 帳戶「{header or '未識別'}」非本人，已轉為純健檢模式。")
     return audit_positions(positions, save=want_sync, header_note=(f"🔐 帳戶驗證通過：{header}" if want_sync and header else ""))
 
+def _is_price(tok: str) -> bool:
+    try:
+        return float(tok) > 0
+    except ValueError:
+        return False
+
+
 def reduce_positions(tokens: list[str]) -> str:
+    """/sold 代號 [股數] [成交價]
+    - /sold 2337          → 全數清倉
+    - /sold 0050 500      → 減碼 500 股
+    - /sold 0050 500 62.3 → 減碼 500 股，並以成交價計算已實現損益（含約 0.47% 成本）
+    多檔：/sold 2337 1529 500（不帶成交價時可連續輸入，股數接在代號後）"""
+    usage = "用法：/sold 代號 [股數] [成交價]，例如 /sold 0050 500 或 /sold 0050 500 62.3"
+    tokens = [t.strip() for t in tokens if t.strip()]
+    if not tokens:
+        return usage
+    from .sheet import normalize_stock_id
     cur = load_positions()
-    pos_map = {str(p.get("stock_id", "")).strip(): dict(p) for p in cur}
-    logs, i = [], 0
+    pos_map = {normalize_stock_id(p.get("stock_id", "")): {**p, "stock_id": normalize_stock_id(p.get("stock_id", ""))} for p in cur}
+    logs, i, changed = [], 0, False
+    single_with_price = len(tokens) == 3 and tokens[1].isdigit() and _is_price(tokens[2])
     while i < len(tokens):
-        sid = tokens[i].strip()
+        sid = normalize_stock_id(tokens[i])
         qty = int(tokens[i + 1]) if (i + 1 < len(tokens) and tokens[i + 1].isdigit()) else None
         i += 2 if qty is not None else 1
+        price = float(tokens[2]) if single_with_price else None
+        if single_with_price:
+            i = len(tokens)
         if sid not in pos_map:
-            logs.append(f"⚠️ 找不到 {sid}")
+            logs.append(f"⚠️ 庫存裡找不到 {sid}（傳 /audit 可查看目前庫存）")
             continue
-        old_sh = int(pos_map[sid].get("shares", 0))
-        if qty is None or old_sh - qty <= 0:
+        pos = pos_map[sid]
+        old_sh = int(float(pos.get("shares", 0) or 0))
+        cost = float(pos.get("avg_cost", 0) or 0)
+        sell_sh = old_sh if qty is None or qty >= old_sh else qty
+        pnl_txt = ""
+        if price and cost > 0:
+            pnl = (price - cost) * sell_sh - (price + cost) * sell_sh * 0.00235  # 約一半來回成本各算在買賣
+            pnl_txt = f"｜成交 {price:.2f}，已實現損益約 {pnl:+,.0f} 元（{(price / cost - 1) * 100:+.1f}%）"
+        name = pos.get("name", "")
+        if sell_sh >= old_sh:
             del pos_map[sid]
-            logs.append(f"🗑️ {sid} 已全數清倉移除")
+            logs.append(f"🗑️ *{sid} {name}* 全數清倉 {old_sh:,} 股{pnl_txt}")
         else:
-            pos_map[sid]["shares"] = old_sh - qty
-            logs.append(f"📉 {sid} 減碼 {qty:,} 股（剩餘 {old_sh - qty:,} 股）")
-    save_positions(list(pos_map.values()))
-    return "\n".join(logs or ["用法：/sold 代號 [股數]，例如 /sold 0050 500"]) + f"\n📦 目前庫存共 {len(pos_map)} 檔"
+            pos["shares"] = old_sh - sell_sh
+            logs.append(f"📉 *{sid} {name}* 減碼 {sell_sh:,} 股（剩餘 {old_sh - sell_sh:,} 股）{pnl_txt}")
+        changed = True
+    if changed:
+        save_positions(list(pos_map.values()))
+    return "\n".join(logs or [usage]) + f"\n📦 目前庫存共 {len(pos_map)} 檔"
 
 def buy_positions(tokens: list[str]) -> str:
     if len(tokens) < 3 or len(tokens) % 3 != 0:
@@ -127,8 +158,10 @@ def buy_positions(tokens: list[str]) -> str:
     cur = load_positions()
     pos_map = {str(p.get("stock_id", "")).strip(): dict(p) for p in cur}
     logs = []
+    from .sheet import normalize_stock_id
+    pos_map = {normalize_stock_id(k): {**v, "stock_id": normalize_stock_id(k)} for k, v in pos_map.items()}
     for i in range(0, len(tokens), 3):
-        sid = tokens[i].strip()
+        sid = normalize_stock_id(tokens[i])
         try:
             qty, px = int(float(tokens[i + 1])), float(tokens[i + 2])
             if qty <= 0 or px <= 0: raise ValueError
