@@ -73,7 +73,7 @@ def main():
             if code_str and code_str not in watch_codes and len(dynamic_pool) < 15:
                 dynamic_pool.append({
                     "stock_id": code_str,
-                    "name": f"{c.get('name', '')}[全市場突圍]",
+                    "name": f"{c.get('name', '')}（全市場突圍）",
                     "strategy": "default",
                 })
         print(f"🔥 全市場動能候選池：{len(dynamic_pool)} 檔")

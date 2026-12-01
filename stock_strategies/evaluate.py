@@ -7,6 +7,7 @@ from .config import CONFIG
 from .data import get_fundamental, get_price_history
 from .indicators import add_indicators, tech_score_at
 from .backtest import backtest
+from .notify import md_safe
 from .risk import stop_pct_from_atr
 from .volume import detect_patterns, verdict as volume_verdict
 import json
@@ -38,7 +39,7 @@ def evaluate(stock_id: str, name: str, strategy: dict | None = None) -> Optional
     params = merge_params(strategy)
     result = {
         "stock_id": stock_id,
-        "name": name,
+        "name": md_safe(name),
         "date": datetime.now().strftime("%Y-%m-%d"),
         "strategy_id": explicit_id or "auto",
         "risk_notes": [],

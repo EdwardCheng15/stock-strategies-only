@@ -8,6 +8,11 @@ import requests
 from .config import CONFIG, TELEGRAM_API
 
 
+def md_safe(text) -> str:
+    """把會破壞 Telegram Markdown 的符號換成全形（例如股名「愛普*」），避免整則訊息改成純文字、星號外露。"""
+    return str(text or "").replace("*", "＊").replace("_", "＿").replace("`", "'").replace("[", "［")
+
+
 TELEGRAM_MAX_LEN = 3900  # Telegram 單則上限 4096 字，保留緩衝
 
 

@@ -37,11 +37,12 @@ def latest_batch(signals: list[dict]) -> tuple[str, list[dict]]:
         return "", []
     day = max(dates)
     seen, batch = set(), []
+    from .notify import md_safe
     for s in signals:  # read_latest_signals 最新在前；同日重跑時只保留最後一次結果
         sid = str(s.get("stock_id", "")).strip()
         if str(s.get("date", "")) == day and sid not in seen:
             seen.add(sid)
-            batch.append(s)
+            batch.append({**s, "name": md_safe(s.get("name", ""))})
     return day, batch
 
 

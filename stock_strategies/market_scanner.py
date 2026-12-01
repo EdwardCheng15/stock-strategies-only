@@ -4,6 +4,8 @@ from __future__ import annotations
 import requests
 import pandas as pd
 
+from .notify import md_safe
+
 
 def _fetch_twse_daily() -> list[dict]:
     """抓取台灣證交所（上市）最新一日全市場收盤行情"""
@@ -134,7 +136,7 @@ def format_market_breakout_top5(exclude_codes: set[str] | None = None, top_n: in
     for idx, item in enumerate(fresh_picks, start=1):
         mkt_tag = "上市" if item["market"] == "TWSE" else "上櫃"
         lines.append(
-            f"  {idx}. {item['code']} {item['name']}（{mkt_tag}）\n"
+            f"  {idx}. {item['code']} {md_safe(item['name'])}（{mkt_tag}）\n"
             f"     收盤 {item['close']:.2f}（{item['pct']:+.2f}%）｜量 {item['volume']:,} 張"
         )
 

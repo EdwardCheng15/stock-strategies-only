@@ -4,6 +4,7 @@ from .data import get_fundamental, get_price_history
 from .sector_router import classify_stock_archetype
 from .portfolio_guard import check_holding_health, load_positions, save_positions
 from .risk import stop_pct_for_prices
+from .notify import md_safe
 
 ARCH_SL = {"archetype_growth": 0.08, "archetype_turnaround": 0.07, "archetype_value": 0.05, "archetype_etf": 0.12}
 def _owner_tokens() -> tuple[str, ...]:
@@ -57,7 +58,7 @@ def audit_positions(positions: list[dict[str, Any]], save: bool = False, header_
     if header_note: lines.append(header_note)
     merged, items_val, total_val, total_mv = dict(old_map), [], 0.0, 0.0
     for pos in positions:
-        sid, name, cost, shares = str(pos["stock_id"]).strip(), pos.get("name", ""), float(pos["avg_cost"]), int(pos.get("shares", 0))
+        sid, name, cost, shares = str(pos["stock_id"]).strip(), md_safe(pos.get("name", "")), float(pos["avg_cost"]), int(pos.get("shares", 0))
         try:
             px = get_price_history(sid, years=1)
             cs = px["close"].astype(float)
@@ -140,7 +141,7 @@ def reduce_positions(tokens: list[str]) -> str:
         if price and cost > 0:
             pnl = (price - cost) * sell_sh - (price + cost) * sell_sh * 0.00235  # 約一半來回成本各算在買賣
             pnl_txt = f"｜成交 {price:.2f}，已實現損益約 {pnl:+,.0f} 元（{(price / cost - 1) * 100:+.1f}%）"
-        name = pos.get("name", "")
+        name = md_safe(pos.get("name", ""))
         if sell_sh >= old_sh:
             del pos_map[sid]
             logs.append(f"🗑️ *{sid} {name}* 全數清倉 {old_sh:,} 股{pnl_txt}")
@@ -180,7 +181,7 @@ def buy_positions(tokens: list[str]) -> str:
             name = ""
             try:
                 fund = get_fundamental(sid)
-                if isinstance(fund, dict): name = str(fund.get("stock_name", "") or fund.get("name", "")).strip()
+                if isinstance(fund, dict): name = md_safe(str(fund.get("stock_name", "") or fund.get("name", "")).strip())
             except Exception: pass
             stop_pct = None
             if not sid.startswith("00"):
