@@ -44,18 +44,33 @@ REQUIRED_ENV = [
 ]
 
 
-def _allocate(buys: list[dict]) -> None:
-    """依目前庫存（投入成本）與 TOTAL_CAPITAL 計算剩餘可配置部位。"""
+def _allocate(buys: list[dict]) -> str:
+    """依目前庫存（投入成本）、TOTAL_CAPITAL 與大盤狀態（站上月線 70%／跌破 40%）分配部位。
+    回傳要放在清單開頭的資金水位說明。"""
     try:
         from stock_strategies.portfolio_guard import load_positions, allocate_buy_signals
+        from stock_strategies.market import get_market_state
         for b in buys:
             b["position_size_pct"] = _num(b.get("position_pct"), 15.0)
         cap = float(os.environ.get("TOTAL_CAPITAL", "200000") or 200000)
+        market = get_market_state()
+        max_exp = 70.0 if market.get("bullish", True) else 40.0
+        positions = load_positions()
+        used = sum(float(p.get("shares", 0) or 0) * float(p.get("avg_cost", 0) or 0) for p in positions)
+        used_pct = used / cap * 100 if cap > 0 else 0.0
         # Signals 分頁沒有存策略類型，題材集中度上限在盤後已檢查過，這裡只控總曝險
-        allocate_buy_signals(buys, load_positions(), total_capital=cap,
-                             max_total_exposure_pct=70.0, max_archetype_exposure_pct=100.0)
+        allocate_buy_signals(buys, positions, total_capital=cap,
+                             max_total_exposure_pct=max_exp, max_archetype_exposure_pct=100.0)
+        weak = "（大盤跌破月線）" if max_exp < 70 else ""
+        if buys and used_pct >= max_exp:
+            return (f"⛔ 持股成本佔總資金 {used_pct:.0f}%，已超過{weak}上限 {max_exp:.0f}%，"
+                    f"今天不建議新買；先依持倉健檢處理既有部位")
+        return f"💰 持股成本佔總資金 {used_pct:.0f}%｜上限 {max_exp:.0f}%{weak}｜剩餘可配置 {max(0.0, max_exp - used_pct):.0f}%"
     except Exception as e:
         print(f"⚠️ 部位分配略過: {e}", file=sys.stderr)
+        for b in buys:
+            b["allocated_size_pct"] = None
+        return f"⚠️ 部位分配失敗（{type(e).__name__}），以下部位請自行依資金水位判斷"
 
 
 def main():
@@ -85,12 +100,13 @@ def main():
     print(f"  → 美股風險等級 {us_risk['level']}")
 
     confirmed = confirm_candidates(batch, night, us_risk, us_stats)
-    _allocate(confirmed["buys"])
+    exposure_note = _allocate(confirmed["buys"])
     print(f"  → 可執行 BUY {len(confirmed['buys'])}，暫緩 {len(confirmed['downgraded'])}")
 
     print("發送 Telegram：今日最終清單...")
-    send_telegram(format_final_list(confirmed, batch_day, night, us_risk, staleness_note(batch_day),
-                                    us_stats=us_stats))
+    stale = staleness_note(batch_day)
+    send_telegram(format_final_list(confirmed, batch_day, night, us_risk,
+                                    "\n".join(x for x in (exposure_note, stale) if x), us_stats=us_stats))
     time.sleep(0.5)
 
     # 完整美股供應鏈快報預設不另外推（已併入最終清單）；需要時在 .env 設 PREMARKET_FULL_US=1

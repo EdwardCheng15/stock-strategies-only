@@ -10,9 +10,9 @@ POSITIONS_FILE = pathlib.Path("positions.json")
 
 def load_positions(path: pathlib.Path = POSITIONS_FILE) -> list[dict[str, Any]]:
     try:
-        from .sheet import get_gsheet
+        from .sheet import get_gsheet, get_records
         ws = get_gsheet().worksheet("Positions")
-        rows = [r for r in ws.get_all_records() if str(r.get("stock_id", "")).strip()]
+        rows = [r for r in get_records(ws) if str(r.get("stock_id", "")).strip()]
         if rows:
             path.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
             return rows
@@ -22,7 +22,12 @@ def load_positions(path: pathlib.Path = POSITIONS_FILE) -> list[dict[str, Any]]:
         return []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else data.get("positions", [])
+        rows = data if isinstance(data, list) else data.get("positions", [])
+        from .sheet import normalize_stock_id
+        for r in rows:
+            if "stock_id" in r:
+                r["stock_id"] = normalize_stock_id(r["stock_id"])
+        return rows
     except Exception:
         return []
 
@@ -40,7 +45,7 @@ def save_positions(positions: list[dict[str, Any]], path: pathlib.Path = POSITIO
         headers = ["stock_id", "name", "shares", "avg_cost", "archetype", "peak_price", "stop_pct"]
         rows = [headers] + [[p.get(h, "") for h in headers] for p in positions]
         ws.clear()
-        ws.update(values=rows, range_name="A1")
+        ws.update(values=rows, range_name="A1", value_input_option="RAW")  # RAW：0050 不會被轉成 50
     except Exception as e:
         print(f"⚠️ Positions 雲端同步略過: {e}")
 

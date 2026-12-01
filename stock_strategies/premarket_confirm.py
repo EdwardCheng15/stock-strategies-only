@@ -183,7 +183,7 @@ def format_final_list(
             wr = _num(s.get("winrate"))
             wr_txt = f"{wr*100:.0f}%" if wr is not None else "N/A"
             pos_v = _num(s.get("allocated_size_pct", s.get("position_pct")))
-            pos = "總曝險已達 70% 上限，不建議加倉" if pos_v == 0 else (f"{pos_v:g}%" if pos_v is not None else "—")
+            pos = "額度已滿，不建議加倉" if pos_v == 0 else (f"{pos_v:g}%" if pos_v is not None else "—")
             gap_cap = s.get("gap_cap_price")
             exit_short = "保本後破月線出場" if trailing else f"目標 {s.get('target_price')}"
             lines.append(f"*{s.get('stock_id')} {s.get('name')}* {s.get('signal_score')}分｜勝率 {wr_txt}")
