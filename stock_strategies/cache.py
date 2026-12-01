@@ -182,12 +182,47 @@ def _is_fresh(dataset: str, data_id: str, fresh_days: int | None,
         return False
     if pd.isna(max_date):
         return False
+    # 一律用台灣時間判斷（GitHub Actions 主機是 UTC）
+    now = today if today is not None else pd.Timestamp.now(tz="Asia/Taipei").tz_localize(None)
+    if fresh_days is None and _freq_of(dataset) == "daily":
+        return _daily_is_fresh(max_date, meta.get("fetched_at"), now)
     days = fresh_days if fresh_days is not None else CACHE_FRESH_DAYS[_freq_of(dataset)]
-    today = (today or pd.Timestamp.now()).normalize()
+    today = now.normalize()
     # 用「工作日」數判斷新鮮度：週五抓的快取週一檢查＝1 個交易日(<=daily門檻1)，視為新鮮，
     # 不會因週末把整批資料判過期而觸發大量增量抓取（省 FinMind 額度）。
     gap = int(np.busday_count(max_date.normalize().date(), today.date()))
     return gap <= days
+
+
+DAILY_READY_HOUR = 15        # 台灣時間 15:00 後才期待 FinMind 有當天日 K
+DAILY_RETRY_MINUTES = 60     # 只差當天這根還沒出來時，距上次抓取未滿 60 分鐘不重抓（省額度）
+
+
+def _daily_is_fresh(max_date: pd.Timestamp, fetched_at: str | None, now: pd.Timestamp) -> bool:
+    """日頻資料：看「資料日期」是否已到最近一個應有資料的交易日，而不是看「今天抓過沒」。
+
+    - 平日 15:00 後 → 應有今天的日 K；之前 → 應有前一個交易日
+    - 只差今天這根（FinMind 還沒更新）時，60 分鐘內不重抓，避免同一天反覆打 API
+    （國定假日無法判斷，最多每小時多抓一次）
+    """
+    d = now.date()
+    if np.is_busday(d) and now.hour >= DAILY_READY_HOUR:
+        expected = d
+    else:
+        expected = np.busday_offset(d, -1, roll="forward").astype("datetime64[D]").item()
+    md = max_date.normalize().date()
+    if md >= expected:
+        return True
+    prev = np.busday_offset(expected, -1, roll="backward").astype("datetime64[D]").item()
+    if md >= prev and fetched_at:
+        try:
+            fetched = pd.Timestamp(fetched_at)  # 以 UTC 儲存
+            fetched = (fetched if fetched.tzinfo else fetched.tz_localize("UTC")).tz_convert("Asia/Taipei").tz_localize(None)
+            if pd.Timedelta(0) <= now - fetched < pd.Timedelta(minutes=DAILY_RETRY_MINUTES):
+                return True
+        except Exception:
+            pass
+    return False
 
 
 def _api_to_df(payload: dict) -> pd.DataFrame:

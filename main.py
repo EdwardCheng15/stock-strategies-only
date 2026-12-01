@@ -115,6 +115,7 @@ def main():
     order = {"BUY": 0, "WATCH": 1, "SKIP": 2, "ERROR": 3}
     results.sort(key=lambda x: (order.get(x.get("action"), 4), -x.get("signal_score", 0)))
 
+    exposure_note = ""
     # 4c. 組合集中度與總曝險控管（大盤站穩月線上限 70%，跌破月線自動降至 40%）
     try:
         from stock_strategies.portfolio_guard import load_positions, allocate_buy_signals
@@ -123,6 +124,13 @@ def main():
         buys = [r for r in results if r.get("action") == "BUY"]
         total_cap = float(os.environ.get("TOTAL_CAPITAL", "200000") or 200000)
         allocate_buy_signals(buys, cur_pos, total_capital=total_cap, max_total_exposure_pct=max_exp)
+        used_val = sum(float(p.get("shares", 0) or 0) * float(p.get("avg_cost", 0) or 0) for p in cur_pos)
+        used_pct = used_val / total_cap * 100 if total_cap > 0 else 0.0
+        if buys and used_pct >= max_exp:
+            exposure_note = (f"⛔ 目前持股成本已佔總資金 {used_pct:.0f}%，超過{'大盤弱勢時的 ' if max_exp < 70 else ''}"
+                             f"{max_exp:.0f}% 上限，今天不建議新買；先依持倉健檢處理既有部位")
+        elif buys:
+            exposure_note = f"💰 持股成本佔總資金 {used_pct:.0f}%，上限 {max_exp:.0f}%，剩餘可配置 {max_exp - used_pct:.0f}%"
     except Exception as e:
         print(f"⚠️ 組合資金分配略過: {e}", file=sys.stderr)
 
@@ -171,7 +179,7 @@ def main():
     elif errors:
         ids = "、".join(str(r["stock_id"]) for r in errors[:8])
         data_note += f"\n⚠️ {len(errors)} 檔評分失敗（{ids}）"
-    data_note = data_note.strip()
+    data_note = "\n".join(x for x in (exposure_note, data_note.strip()) if x)
     if data_note:
         print(data_note)
 

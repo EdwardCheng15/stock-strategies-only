@@ -24,7 +24,8 @@ def get_market_state(ma_period: int = 20) -> dict:
         if bullish:
             note = f"🟢 加權 {close:.0f} 站上 {ma_period} 日線 ({pct:+.1f}%)，BUY 訊號照常發出"
         else:
-            note = f"🔴 加權 {close:.0f} 跌破 {ma_period} 日線 ({pct:+.1f}%)，BUY 全數降為 WATCH"
+            note = (f"🔴 加權 {close:.0f} 跌破 {ma_period} 日線 ({pct:+.1f}%)，"
+                    f"BUY 扣 6 分（扣完仍過門檻才保留）、總曝險上限降為 40%")
         return {"bullish": bullish, "data_ok": True, "close": close, "ma20": ma20, "note": note}
     except Exception as e:
         return {"bullish": False, "data_ok": False, "close": None, "ma20": None,
