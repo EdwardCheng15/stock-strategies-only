@@ -29,6 +29,7 @@ def _market_ok_series(df: pd.DataFrame, market_df: pd.DataFrame | None, ma_perio
     m = m.sort_values("date")
     m["ok"] = m["close"].astype(float) > m["close"].astype(float).rolling(ma_period).mean()
     ok_map = m.set_index("date")["ok"]
+    ok_map = ok_map[~ok_map.index.duplicated(keep="last")]
     dates = pd.to_datetime(df["date"])
     return ok_map.reindex(dates, method="ffill").reset_index(drop=True)
 

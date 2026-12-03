@@ -149,7 +149,7 @@ def _read_cache(dataset: str, data_id: str) -> pd.DataFrame | None:
     if not p.exists():
         return None
     try:
-        return pd.read_parquet(p)
+        return _dedupe_rows(pd.read_parquet(p))
     except Exception:
         # 損毀 → 刪檔重抓
         p.unlink(missing_ok=True)
@@ -225,6 +225,19 @@ def _daily_is_fresh(max_date: pd.Timestamp, fetched_at: str | None, now: pd.Time
     return False
 
 
+def _dedupe_rows(df: pd.DataFrame) -> pd.DataFrame:
+    """增量合併後去重。
+    先移除完全相同的列；再以「日期 + 文字欄（stock_id/type/name…）」為鍵，同鍵保留最新抓到的那列。
+    盤中先抓到當天未收盤的 K 棒、收盤後再抓一次時，兩列數字不同但日期相同，
+    只做全欄位去重會留下重複日期，後續 reindex 會整批失敗。"""
+    df = df.drop_duplicates()
+    if "date" not in df.columns or df.empty:
+        return df
+    keys = ["date"] + [c for c in df.columns
+                       if c != "date" and (df[c].dtype == object or str(df[c].dtype).startswith("string"))]
+    return df.drop_duplicates(subset=keys, keep="last")
+
+
 def _api_to_df(payload: dict) -> pd.DataFrame:
     df = pd.DataFrame(payload.get("data", []))
     if not df.empty and "date" in df.columns:
@@ -279,7 +292,7 @@ def fetch_finmind_cached(
             df = pd.concat([cached, fresh], ignore_index=True)
             # 全欄位去重：移除增量 overlap 的完全重複列。不可用 subset=["date"] 去重——
             # long-format（財報多 type、法人多 name）同一 date 有多列，會被誤砍成一列（根因A）。
-            df = df.drop_duplicates()
+            df = _dedupe_rows(df)
         else:
             df = fresh
         df = df.reset_index(drop=True)

@@ -167,7 +167,7 @@ def main():
     errors = [r for r in results if r.get("action") == "ERROR"]
     if errors:
         from collections import Counter
-        kinds = Counter((r.get("error_type"), (r.get("risk_notes") or ["?"])[-1]) for r in errors)
+        kinds = Counter((r.get("error_type"), next((n for n in reversed(r.get("risk_notes") or []) if str(n).startswith("錯誤")), "?")) for r in errors)
         for (et, msg), n in kinds.most_common(5):
             print(f"  ❗ 評分失敗原因 x{n}: {et} | {msg}")
     rate_limited = [r for r in errors if r.get("error_type") == "FinMindRateLimitError"]
