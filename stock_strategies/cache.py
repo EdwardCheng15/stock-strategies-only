@@ -233,8 +233,12 @@ def _dedupe_rows(df: pd.DataFrame) -> pd.DataFrame:
     df = df.drop_duplicates()
     if "date" not in df.columns or df.empty:
         return df
+    # 鍵 = 日期 + 所有「非數字」欄位（文字欄的 dtype 名稱在各 pandas 版本不同：object / string / str，
+    # 所以用排除數字與日期的方式判斷，不比對型別名稱）
+    from pandas.api.types import is_bool_dtype, is_datetime64_any_dtype, is_numeric_dtype
     keys = ["date"] + [c for c in df.columns
-                       if c != "date" and (df[c].dtype == object or str(df[c].dtype).startswith("string"))]
+                       if c != "date" and not (is_numeric_dtype(df[c]) or is_bool_dtype(df[c])
+                                               or is_datetime64_any_dtype(df[c]))]
     return df.drop_duplicates(subset=keys, keep="last")
 
 
