@@ -165,6 +165,11 @@ def main():
     bar_dates = [r.get("bar_date") for r in results if r.get("bar_date")]
     data_note = ""
     errors = [r for r in results if r.get("action") == "ERROR"]
+    if errors:
+        from collections import Counter
+        kinds = Counter((r.get("error_type"), (r.get("risk_notes") or ["?"])[-1]) for r in errors)
+        for (et, msg), n in kinds.most_common(5):
+            print(f"  ❗ 評分失敗原因 x{n}: {et} | {msg}")
     rate_limited = [r for r in errors if r.get("error_type") == "FinMindRateLimitError"]
     if bar_dates:
         latest_bar = max(bar_dates)
