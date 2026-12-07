@@ -78,15 +78,6 @@ def evaluate(stock_id: str, name: str, strategy: dict | None = None) -> Optional
 
         px = add_indicators(px)
         latest = px.iloc[-1]
-        # 觀察訊號 B（營收加速＋壓縮突破）：只標記、不影響 BUY 判斷
-        try:
-            from .signal_b import detect as detect_b
-            b = detect_b(stock_id, px)
-            if b:
-                result["signal_b"] = b
-                result["risk_notes"].append(f"{b['label']}（營收 YoY {' → '.join(f'{y:+.0f}%' for y in b['yoy'])}）")
-        except Exception:
-            pass
         ts = tech_score_at(latest, params)
         bt = backtest(px, params, _market_df())
 

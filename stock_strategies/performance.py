@@ -27,7 +27,6 @@ ALPHA_CHECKPOINTS = (5, 20)
 BENCHMARK = "0050"
 BUY = "BUY"
 BLOCKED = "BLOCKED"
-SIGNAL_B = "B訊號"
 DONE = "完成"
 SKIPPED = "放棄（跳空）"
 TRACKING = "追蹤中"
@@ -72,12 +71,7 @@ def _simulate_exit(px: pd.DataFrame, entry_iloc: int, entry: float, stop: float,
 
 def kind_of(r: dict) -> str:
     """舊紀錄沒有 kind 欄位，一律視為 BUY。"""
-    k = str(r.get("kind", "")).strip()
-    if k.upper() == BLOCKED:
-        return BLOCKED
-    if k == SIGNAL_B:
-        return SIGNAL_B
-    return BUY
+    return BLOCKED if str(r.get("kind", "")).strip().upper() == BLOCKED else BUY
 
 
 def _bench_frame():
@@ -126,6 +120,7 @@ def update_performance(existing: list[dict], today_signals: list[dict]) -> list[
     max_gap = float(p.get("max_gap_up_pct", 0.0) or 0.0) or 0.035
     cost = float(p.get("round_trip_cost", 0.0047))
     records = [dict(r) for r in existing]
+    bench = _bench_frame()
 
     pending: dict[str, list[dict]] = {}
     for r in records:
@@ -137,7 +132,6 @@ def update_performance(existing: list[dict], today_signals: list[dict]) -> list[
         if sid:
             pending.setdefault(sid, []).append(r)
 
-    bench = _bench_frame() if pending else None
     for sid, recs in pending.items():
         try:
             px = get_price_history(sid, years=1)
@@ -219,8 +213,6 @@ def update_performance(existing: list[dict], today_signals: list[dict]) -> list[
                 reason = "水位已滿（仍追蹤）"
         elif s.get("blocked_by"):
             kind, reason = BLOCKED, str(s.get("blocked_by"))
-        elif s.get("signal_b"):
-            kind, reason = SIGNAL_B, ""
         else:
             continue
         sig_date, sid = str(s.get("date", today)), str(s.get("stock_id", ""))
@@ -235,7 +227,6 @@ def update_performance(existing: list[dict], today_signals: list[dict]) -> list[
             "kind": kind,
             "block_reason": reason,
             **_signal_snapshot(s),
-            **({"rules": ("營收加速突破、" + _signal_snapshot(s)["rules"]).rstrip("、")} if s.get("signal_b") else {}),
             "entry_close": s.get("entry_price", ""),
             "gap_cap": round(entry_close * (1 + max_gap), 2) if entry_close else "",
             "stop_pct": round(stop_pct / 100, 4) if stop_pct else "",
@@ -277,28 +268,9 @@ def blocked_summary(records: list[dict]) -> dict:
             for k, v in groups.items()}
 
 
-def kind_summary(records: list[dict], kind: str) -> dict | None:
-    """某一類紀錄（例如 B訊號）的已出場統計。"""
-    v = [_parse_float(r.get("ret_net")) for r in records
-         if kind_of(r) == kind and str(r.get("status", "")).strip() == DONE]
-    v = [x for x in v if x is not None]
-    a = [_parse_float(r.get("alpha_exit")) for r in records
-         if kind_of(r) == kind and str(r.get("status", "")).strip() == DONE]
-    a = [x for x in a if x is not None]
-    tracking = sum(1 for r in records if kind_of(r) == kind and str(r.get("status", "")).strip() == TRACKING)
-    if not v and not tracking:
-        return None
-    return {"count": len(v), "tracking": tracking,
-            "avg_ret": round(float(np.mean(v)), 2) if v else None,
-            "median": round(float(np.median(v)), 2) if v else None,
-            "winrate": round(sum(1 for x in v if x > 0) / len(v) * 100, 1) if v else None,
-            "avg_alpha": round(float(np.mean(a)), 2) if a else None}
-
-
 def summary(records: list[dict]) -> dict:
     """統計已出場的 BUY 訊號（不含開盤跳空放棄的、不含被濾網擋下的）。"""
     blocked = blocked_summary(records)
-    sig_b = kind_summary(records, SIGNAL_B)
     records = [r for r in records if kind_of(r) == BUY]
     done = [r for r in records
             if str(r.get("status", "")).strip() == DONE and _parse_float(r.get("ret_net")) is not None]
@@ -308,7 +280,7 @@ def summary(records: list[dict]) -> dict:
     alphas = [_parse_float(r.get("alpha_exit")) for r in done]
     alphas = [a for a in alphas if a is not None]
     if not rets:
-        return {"count": 0, "skipped": skipped, "tracking": tracking, "blocked": blocked, "signal_b": sig_b}
+        return {"count": 0, "skipped": skipped, "tracking": tracking, "blocked": blocked}
     wins = [x for x in rets if x > 0]
     losses = [-x for x in rets if x <= 0]
     reasons: dict[str, int] = {}
@@ -326,5 +298,4 @@ def summary(records: list[dict]) -> dict:
         "tracking": tracking,
         "avg_alpha": round(float(np.mean(alphas)), 2) if alphas else None,
         "blocked": blocked,
-        "signal_b": sig_b,
     }
