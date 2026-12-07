@@ -127,3 +127,38 @@ def test_mark_premarket():
     assert recs[0]["premarket"] == "確認"
     assert recs[1]["premarket"].startswith("暫緩：夜盤大跌")
     assert "premarket" not in recs[2]
+
+
+# ---------- 同產業上限 ----------
+def test_industry_cap_limits_same_industry(monkeypatch):
+    monkeypatch.setenv("CORE_HOLDINGS", "0050")
+    ind = {"2408": "半導體業", "2344": "半導體業", "2337": "半導體業", "2317": "其他電子業", "0050": "ETF"}
+    pos = [{"stock_id": "0050", "shares": 1000, "avg_cost": 76},
+           {"stock_id": "2408", "shares": 100, "avg_cost": 300}]  # 30000 / 100000 = 30%
+    buys = [{"stock_id": "2344", "position_size_pct": 8.0},
+            {"stock_id": "2337", "position_size_pct": 8.0},
+            {"stock_id": "2317", "position_size_pct": 8.0}]
+    allocate_buy_signals(buys, pos, total_capital=100000, max_total_exposure_pct=70.0, max_archetype_exposure_pct=100.0,
+                         industry_of=ind, max_industry_pct=40.0)
+    a = {b["stock_id"]: b for b in buys}
+    assert a["2344"]["allocated_size_pct"] == 8.0           # 30% + 8% = 38%
+    assert a["2337"]["allocated_size_pct"] == 2.0           # 只剩 2%
+    assert not a["2337"].get("industry_capped")
+    assert a["2317"]["allocated_size_pct"] == 8.0           # 不同產業不受影響
+
+
+def test_industry_cap_full_marks_capped(monkeypatch):
+    monkeypatch.setenv("CORE_HOLDINGS", "0050")
+    ind = {"2408": "半導體業", "2344": "半導體業"}
+    pos = [{"stock_id": "2408", "shares": 100, "avg_cost": 400}]  # 40%
+    buys = [{"stock_id": "2344", "position_size_pct": 8.0}]
+    allocate_buy_signals(buys, pos, total_capital=100000, max_total_exposure_pct=70.0, max_archetype_exposure_pct=100.0,
+                         industry_of=ind, max_industry_pct=40.0)
+    assert buys[0]["allocated_size_pct"] == 0.0 and buys[0]["industry_capped"]
+
+
+def test_industry_cap_skipped_without_map():
+    buys = [{"stock_id": "2344", "position_size_pct": 8.0}]
+    allocate_buy_signals(buys, [{"stock_id": "2408", "shares": 100, "avg_cost": 400}],
+                         total_capital=100000, max_total_exposure_pct=70.0, max_archetype_exposure_pct=100.0, industry_of={})
+    assert buys[0]["allocated_size_pct"] == 8.0

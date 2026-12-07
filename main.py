@@ -118,12 +118,19 @@ def main():
     exposure_note = ""
     # 4c. 組合集中度與總曝險控管（大盤站穩月線上限 70%，跌破月線自動降至 40%）
     try:
-        from stock_strategies.portfolio_guard import load_positions, allocate_buy_signals, strategy_cost
+        from stock_strategies.portfolio_guard import load_positions, allocate_buy_signals, strategy_cost, load_industry_map
         cur_pos = load_positions()
         max_exp = 70.0 if market.get("bullish", True) else 40.0
         buys = [r for r in results if r.get("action") == "BUY"]
         total_cap = float(os.environ.get("TOTAL_CAPITAL", "200000") or 200000)
-        allocate_buy_signals(buys, cur_pos, total_capital=total_cap, max_total_exposure_pct=max_exp)
+        allocate_buy_signals(buys, cur_pos, total_capital=total_cap, max_total_exposure_pct=max_exp,
+                             industry_of=load_industry_map())
+        # 同產業額度已滿的 BUY → WATCH（成績單會以 BLOCKED 追蹤，檢驗這條規則有沒有用）
+        for b in buys:
+            if b.get("industry_capped"):
+                b["action"] = "WATCH"
+                b["blocked_by"] = "同產業上限"
+        buys = [b for b in buys if b.get("action") == "BUY"]
         used_val = strategy_cost(cur_pos)  # 核心持股（CORE_HOLDINGS，預設 0050）不計入策略水位
         used_pct = used_val / total_cap * 100 if total_cap > 0 else 0.0
         if buys and used_pct >= max_exp:

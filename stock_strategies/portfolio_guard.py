@@ -143,15 +143,52 @@ def check_holding_health(
     }
 
 
+def industry_cap_pct() -> float:
+    """同產業持股成本上限（佔總資金 %），環境變數 INDUSTRY_CAP_PCT，預設 40；設 0 停用。"""
+    import os
+    try:
+        return float(os.environ.get("INDUSTRY_CAP_PCT", "40") or 0)
+    except ValueError:
+        return 40.0
+
+
+def load_industry_map() -> dict[str, str]:
+    """代號 → 產業別（FinMind TaiwanStockInfo，已快取 7 天）。抓不到回空 dict（產業上限就不套用）。"""
+    try:
+        from .datasources import get_stock_info
+        from .sheet import normalize_stock_id
+        info = get_stock_info()
+        if info.empty or "industry_category" not in info.columns:
+            return {}
+        return {normalize_stock_id(str(s)): str(i) for s, i in zip(info["stock_id"], info["industry_category"])
+                if str(i).strip() and str(i) != "nan"}
+    except Exception:
+        return {}
+
+
 def allocate_buy_signals(
     buy_results: list[dict[str, Any]],
     current_positions: list[dict[str, Any]],
     total_capital: float = 1_000_000.0,
     max_total_exposure_pct: float = 70.0,
     max_archetype_exposure_pct: float = 35.0,
+    industry_of: dict[str, str] | None = None,
+    max_industry_pct: float | None = None,
 ) -> list[dict[str, Any]]:
-    """依據既有倉位計算剩餘可配置曝險，防止同題材過度集中（核心持股不佔策略額度）"""
+    """依據既有倉位計算剩餘可配置曝險，防止同題材、同產業過度集中（核心持股不佔策略額度）。
+
+    buy_results 請先依分數由高到低排序：額度先給分數高的。
+    industry_of 有給時套用同產業上限；某檔因產業額度用完而配不到時標記 industry_capped=True。"""
     current_positions = strategy_positions(current_positions)
+    from .sheet import normalize_stock_id
+    ind_cap = industry_cap_pct() if max_industry_pct is None else max_industry_pct
+    use_ind = bool(industry_of) and ind_cap > 0
+    ind_used: dict[str, float] = {}
+    if use_ind and total_capital > 0:
+        for p in current_positions:
+            ind = industry_of.get(normalize_stock_id(str(p.get("stock_id", ""))))
+            if ind:
+                ind_used[ind] = ind_used.get(ind, 0.0) + position_cost([p]) / total_capital * 100.0
     used_val = position_cost(current_positions)
     used_pct = (used_val / total_capital * 100.0) if total_capital > 0 else 0.0
     rem_total_pct = max(0.0, max_total_exposure_pct - used_pct)
@@ -171,13 +208,24 @@ def allocate_buy_signals(
         arch = str(r.get("strategy_id", "archetype_growth"))
         raw_pos = float(r.get("position_size_pct", 15.0))
         rem_arch = max(0.0, max_archetype_exposure_pct - arch_used.get(arch, 0.0))
-        allowed = round(min(raw_pos, rem_total_pct, rem_arch), 1)
-        r["allocated_size_pct"] = allowed
-        if allowed < raw_pos:
+        ind = industry_of.get(normalize_stock_id(str(r.get("stock_id", "")))) if use_ind else None
+        rem_ind = max(0.0, ind_cap - ind_used.get(ind, 0.0)) if ind else float("inf")
+        allowed = round(min(raw_pos, rem_total_pct, rem_arch, rem_ind), 1)
+        if ind and rem_ind < 1.0 and min(raw_pos, rem_total_pct, rem_arch) >= 1.0:
+            allowed = 0.0
+            r["industry_capped"] = True
             r.setdefault("risk_notes", []).append(
-                f"組合風控調降部位 {raw_pos:.1f}%→{allowed:.1f}%（剩餘總額度 {rem_total_pct:.0f}%）"
+                f"同產業（{ind}）持股已達上限 {ind_cap:.0f}%，不再加碼同產業")
+        elif allowed < raw_pos:
+            why = f"同產業（{ind}）剩 {rem_ind:.0f}%" if ind and rem_ind < min(raw_pos, rem_total_pct, rem_arch) \
+                else f"剩餘總額度 {rem_total_pct:.0f}%"
+            r.setdefault("risk_notes", []).append(
+                f"組合風控調降部位 {raw_pos:.1f}%→{allowed:.1f}%（{why}）"
             )
+        r["allocated_size_pct"] = allowed
         rem_total_pct = max(0.0, rem_total_pct - allowed)
         arch_used[arch] = arch_used.get(arch, 0.0) + allowed
+        if ind:
+            ind_used[ind] = ind_used.get(ind, 0.0) + allowed
 
     return buy_results

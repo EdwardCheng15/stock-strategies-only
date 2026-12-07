@@ -48,7 +48,7 @@ def _allocate(buys: list[dict]) -> str:
     """依目前庫存（投入成本）、TOTAL_CAPITAL 與大盤狀態（站上月線 70%／跌破 40%）分配部位。
     回傳要放在清單開頭的資金水位說明。"""
     try:
-        from stock_strategies.portfolio_guard import load_positions, allocate_buy_signals, strategy_cost
+        from stock_strategies.portfolio_guard import load_positions, allocate_buy_signals, strategy_cost, load_industry_map
         from stock_strategies.market import get_market_state
         for b in buys:
             b["position_size_pct"] = _num(b.get("position_pct"), 15.0)
@@ -60,7 +60,8 @@ def _allocate(buys: list[dict]) -> str:
         used_pct = used / cap * 100 if cap > 0 else 0.0
         # Signals 分頁沒有存策略類型，題材集中度上限在盤後已檢查過，這裡只控總曝險
         allocate_buy_signals(buys, positions, total_capital=cap,
-                             max_total_exposure_pct=max_exp, max_archetype_exposure_pct=100.0)
+                             max_total_exposure_pct=max_exp, max_archetype_exposure_pct=100.0,
+                             industry_of=load_industry_map())
         weak = "（大盤跌破月線）" if max_exp < 70 else ""
         if buys and used_pct >= max_exp:
             return (f"⛔ 策略持股成本佔總資金 {used_pct:.0f}%，已超過{weak}上限 {max_exp:.0f}%，"
