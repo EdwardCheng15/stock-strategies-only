@@ -12,6 +12,7 @@ from datetime import date, datetime
 import numpy as np
 
 from .config import CONFIG
+from .notify import md_safe
 
 DEFAULT_GAP_PCT = 3.5   # 開盤跳空超過此幅度放棄（與回測 max_gap_up_pct 一致）
 WARN_GAP_PCT = 2.0      # 美股警示時收緊追價上限
@@ -63,7 +64,8 @@ def staleness_note(batch_day: str, today: date | None = None) -> str:
     return ""
 
 
-def confirm_candidates(batch: list[dict], night: dict | None, us_risk: dict, us_stats: dict | None = None) -> dict:
+def confirm_candidates(batch: list[dict], night: dict | None, us_risk: dict, us_stats: dict | None = None,
+                       material: dict | None = None) -> dict:
     """依夜盤與美股風險確認候選。
 
     規則：
@@ -74,6 +76,7 @@ def confirm_candidates(batch: list[dict], night: dict | None, us_risk: dict, us_
       - 所屬美股供應鏈（us_market.stock_us_verdict）：
           強逆風／逆風 → 保留 BUY，提醒等開盤止穩再進（回測顯示強逆風暫緩沒有幫助，只提醒）
           強順風 → 保留，預期開高、超過放棄價不追
+      - 重大訊息（material_news）：負面關鍵字 → BUY 暫緩；需確認的關鍵字 → 保留並提醒
     回傳 {"buys", "downgraded", "watches", "header_notes"}，每檔附 gap_cap_price。
     """
     big = float(CONFIG.get("night_gap_big", 1.5))
@@ -90,6 +93,9 @@ def confirm_candidates(batch: list[dict], night: dict | None, us_risk: dict, us_
         header_notes.append("🚨 美股強警示，BUY 全數暫緩")
     elif us_level == "warn":
         header_notes.append(f"⚠️ 美股警示，追價上限收緊為 +{WARN_GAP_PCT:.0f}%")
+    if material and material.get("note"):
+        header_notes.append(material["note"])
+    news = (material or {}).get("by_stock") or {}
 
     verdict_fn = None
     if us_stats:
@@ -116,9 +122,14 @@ def confirm_candidates(batch: list[dict], night: dict | None, us_risk: dict, us_
             item["confirm_notes"].append(f"夜盤大跌 {night_pct:+.1f}%")
         if us_level == "strong_warn":
             item["confirm_notes"].append("美股強警示")
+        hit = news.get(str(s.get("stock_id", "")).strip())
+        if hit and hit["level"] == "block":
+            item["confirm_notes"].append(f"負面重大訊息：{md_safe(hit['subjects'][0][:40])}")
         if item["confirm_notes"]:
             downgraded.append(item)
             continue
+        if hit and hit["level"] == "warn":
+            item["confirm_notes"].append(f"有重大訊息請先看內容：{md_safe(hit['subjects'][0][:40])}")
         if night_weak:
             item["confirm_notes"].append(f"夜盤逆風 {night_pct:+.1f}%，等開盤止穩")
         if us_level == "warn":

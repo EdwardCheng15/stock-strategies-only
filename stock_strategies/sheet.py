@@ -178,12 +178,17 @@ def read_latest_signals(limit: int = 50) -> list[dict]:
 
 
 PERFORMANCE_HEADERS = [
-    "signal_date", "stock_id", "name", "entry_close", "gap_cap", "entry_open", "stop_pct",
-    "exit_date", "exit_price", "exit_reason", "ret_net", "hold_days", "status",
-    "t5_date", "t5_close", "t5_ret",
+    "signal_date", "stock_id", "name", "kind", "block_reason", "premarket",
+    "score", "tech_score", "bt_winrate", "rules",
+    "entry_close", "gap_cap", "entry_date", "entry_open", "stop_pct",
+    "exit_date", "exit_price", "exit_reason", "ret_net", "alpha_exit", "hold_days", "status",
+    "t5_date", "t5_close", "t5_ret", "alpha_t5",
     "t10_date", "t10_close", "t10_ret",
-    "t20_date", "t20_close", "t20_ret",
+    "t20_date", "t20_close", "t20_ret", "alpha_t20",
 ]
+# kind：BUY = 系統發出的買進訊號；BLOCKED = 原本達到 BUY 但被濾網擋下（block_reason 說明原因），
+#       一樣用相同規則追蹤，用來檢驗每條濾網是幫你避開虧損還是讓你錯過獲利。
+# premarket：隔天盤前確認的結果（確認 / 暫緩：原因）。alpha_*：同期間減去 0050 報酬（百分點）。
 
 
 def read_performance() -> list[dict]:

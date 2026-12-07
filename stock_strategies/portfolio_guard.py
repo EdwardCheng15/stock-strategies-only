@@ -8,6 +8,40 @@ from typing import Any
 POSITIONS_FILE = pathlib.Path("positions.json")
 
 
+def core_holding_ids() -> set[str]:
+    """核心持股（長期持有、不屬於選股策略）的代號。
+    從環境變數 CORE_HOLDINGS 讀取，逗號分隔；沒設定時預設 0050，設成空字串則停用。"""
+    import os
+    from .sheet import normalize_stock_id
+    raw = os.environ.get("CORE_HOLDINGS", "0050")
+    return {normalize_stock_id(t.strip()) for t in raw.split(",") if t.strip()}
+
+
+def is_core_holding(stock_id: Any) -> bool:
+    from .sheet import normalize_stock_id
+    return normalize_stock_id(str(stock_id).strip()) in core_holding_ids()
+
+
+def strategy_positions(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """排除核心持股後的策略部位。"""
+    return [p for p in positions if not is_core_holding(p.get("stock_id", ""))]
+
+
+def position_cost(positions: list[dict[str, Any]]) -> float:
+    total = 0.0
+    for p in positions:
+        try:
+            total += float(p.get("shares", 0) or 0) * float(p.get("avg_cost", 0) or 0)
+        except (TypeError, ValueError):
+            pass
+    return total
+
+
+def strategy_cost(positions: list[dict[str, Any]]) -> float:
+    """策略部位的投入成本（不含核心持股），用來算水位。"""
+    return position_cost(strategy_positions(positions))
+
+
 def load_positions(path: pathlib.Path = POSITIONS_FILE) -> list[dict[str, Any]]:
     try:
         from .sheet import get_gsheet, get_records
@@ -116,8 +150,9 @@ def allocate_buy_signals(
     max_total_exposure_pct: float = 70.0,
     max_archetype_exposure_pct: float = 35.0,
 ) -> list[dict[str, Any]]:
-    """依據既有倉位計算剩餘可配置曝險，防止同題材過度集中"""
-    used_val = sum(float(p.get("shares", 0)) * float(p.get("avg_cost", 0)) for p in current_positions)
+    """依據既有倉位計算剩餘可配置曝險，防止同題材過度集中（核心持股不佔策略額度）"""
+    current_positions = strategy_positions(current_positions)
+    used_val = position_cost(current_positions)
     used_pct = (used_val / total_capital * 100.0) if total_capital > 0 else 0.0
     rem_total_pct = max(0.0, max_total_exposure_pct - used_pct)
 

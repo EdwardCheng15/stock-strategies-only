@@ -44,6 +44,7 @@ def apply_market_filter(results: list[dict], market: dict) -> int:
             if new_score < float(r.get('effective_buy_threshold', 62.0)):
                 r["action"] = "WATCH"
                 r.setdefault("risk_notes", []).append("大盤破月線扣6分，轉為 WATCH")
+                r["blocked_by"] = "大盤破月線"
                 downgraded += 1
             else:
                 r.setdefault("risk_notes", []).append("大盤破月線(扣6分仍強勢)，保留 BUY")

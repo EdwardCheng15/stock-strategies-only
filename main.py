@@ -118,19 +118,19 @@ def main():
     exposure_note = ""
     # 4c. 組合集中度與總曝險控管（大盤站穩月線上限 70%，跌破月線自動降至 40%）
     try:
-        from stock_strategies.portfolio_guard import load_positions, allocate_buy_signals
+        from stock_strategies.portfolio_guard import load_positions, allocate_buy_signals, strategy_cost
         cur_pos = load_positions()
         max_exp = 70.0 if market.get("bullish", True) else 40.0
         buys = [r for r in results if r.get("action") == "BUY"]
         total_cap = float(os.environ.get("TOTAL_CAPITAL", "200000") or 200000)
         allocate_buy_signals(buys, cur_pos, total_capital=total_cap, max_total_exposure_pct=max_exp)
-        used_val = sum(float(p.get("shares", 0) or 0) * float(p.get("avg_cost", 0) or 0) for p in cur_pos)
+        used_val = strategy_cost(cur_pos)  # 核心持股（CORE_HOLDINGS，預設 0050）不計入策略水位
         used_pct = used_val / total_cap * 100 if total_cap > 0 else 0.0
         if buys and used_pct >= max_exp:
-            exposure_note = (f"⛔ 目前持股成本已佔總資金 {used_pct:.0f}%，超過{'大盤弱勢時的 ' if max_exp < 70 else ''}"
+            exposure_note = (f"⛔ 目前策略持股成本已佔總資金 {used_pct:.0f}%，超過{'大盤弱勢時的 ' if max_exp < 70 else ''}"
                              f"{max_exp:.0f}% 上限，今天不建議新買；先依持倉健檢處理既有部位")
         elif buys:
-            exposure_note = f"💰 持股成本佔總資金 {used_pct:.0f}%，上限 {max_exp:.0f}%，剩餘可配置 {max_exp - used_pct:.0f}%"
+            exposure_note = f"💰 策略持股成本（不含核心持股）佔總資金 {used_pct:.0f}%，上限 {max_exp:.0f}%，剩餘可配置 {max_exp - used_pct:.0f}%"
     except Exception as e:
         print(f"⚠️ 組合資金分配略過: {e}", file=sys.stderr)
 
@@ -156,6 +156,8 @@ def main():
             )
         else:
             print(f"  → 尚未有出場的訊號（追蹤中 {stats.get('tracking', 0)} 筆）")
+        for reason, b in (stats.get("blocked") or {}).items():
+            print(f"  → 被擋下（{reason}）已出場 {b['count']} 筆，平均 {b['avg_ret']:+.2f}%")
     except Exception as e:
         print(f"⚠️ Performance 追蹤失敗: {e}", file=sys.stderr)
         stats = None
@@ -249,6 +251,17 @@ def _format_perf_message(stats: dict) -> str:
         f"平均每筆 {stats['avg_ret']:+.2f}%（已扣成本）｜平均持有 {stats['avg_hold']} 個交易日",
         f"出場原因：{reasons}",
         f"追蹤中 {stats['tracking']} 筆｜開盤跳空放棄 {stats['skipped']} 筆",
+    ]
+    if stats.get("avg_alpha") is not None:
+        lines.append(f"相對 0050：平均每筆 {stats['avg_alpha']:+.2f} 個百分點（正數＝贏過 0050）")
+    blocked = stats.get("blocked") or {}
+    if blocked:
+        lines.append("🧪 *被濾網擋下的訊號*（照做的話）：")
+        for reason, b in sorted(blocked.items(), key=lambda x: -x[1]["count"]):
+            verdict = "擋對了" if b["avg_ret"] <= 0 else "可能擋掉獲利"
+            lines.append(f"  • {reason}：{b['count']} 筆｜平均 {b['avg_ret']:+.2f}%｜勝率 {b['winrate']}%（{verdict}）")
+        lines.append("  _樣本少於 20 筆時參考就好_")
+    lines += [
         f"_規則：隔天開盤進場、ATR 停損、{exit_rule_text().replace('出場：', '')}_",
         "_完整紀錄見 Google Sheet『Performance』分頁_",
     ]

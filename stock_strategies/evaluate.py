@@ -157,12 +157,15 @@ def evaluate(stock_id: str, name: str, strategy: dict | None = None) -> Optional
             if winrate is None or n_samples < min_n:
                 action = "WATCH"
                 result["risk_notes"].append(f"回測僅 {n_samples} 筆（需 ≥{min_n}），勝率不足採信，BUY→WATCH")
+                result["blocked_by"] = "回測樣本不足"
             elif winrate < min_wr:
                 action = "WATCH"
                 result["risk_notes"].append(f"歷史勝率 {winrate*100:.0f}% < {min_wr*100:.0f}%，BUY→WATCH")
+                result["blocked_by"] = "回測勝率不足"
             if action == "BUY" and max_chg5 > 0 and chg_5d > max_chg5:
                 action = "WATCH"
                 result["risk_notes"].append(f"5日漲幅 +{chg_5d:.1f}% > {max_chg5:.0f}%，防隔日追高，BUY→WATCH")
+                result["blocked_by"] = "5日漲幅過大"
 
         entry = float(latest["close"])
         stop_pct = stop_pct_from_atr(latest.get("atr"), entry, params)

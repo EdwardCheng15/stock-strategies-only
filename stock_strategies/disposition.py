@@ -35,5 +35,6 @@ def apply_disposition_filter(results: list[dict[str, Any]], disposed_map: dict[s
             r.setdefault("risk_notes", []).append(f"🚨 處置股警示({disposed_map[sid]})")
             if r.get("action") == "BUY":
                 r["action"] = "WATCH"
+                r["blocked_by"] = "處置股"
                 downgraded += 1
     return downgraded

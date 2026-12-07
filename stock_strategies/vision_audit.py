@@ -2,7 +2,7 @@ import base64, json, os, pathlib, urllib.request
 from typing import Any
 from .data import get_fundamental, get_price_history
 from .sector_router import classify_stock_archetype
-from .portfolio_guard import check_holding_health, load_positions, save_positions
+from .portfolio_guard import check_holding_health, is_core_holding, load_positions, save_positions, strategy_cost
 from .risk import stop_pct_for_prices
 from .notify import md_safe
 
@@ -50,13 +50,26 @@ def _position_stop_pct(pos: dict[str, Any], old: dict[str, Any], px, archetype: 
     return stop_pct_for_prices(px)
 
 
-def audit_positions(positions: list[dict[str, Any]], save: bool = False, header_note: str = "") -> str:
+def _material_line(sid: str, material: dict | None) -> str:
+    """持股的重大訊息提醒（material = material_news.fetch_material_news() 的結果）。"""
+    if not material or not material.get("by_stock"):
+        return ""
+    hit = material["by_stock"].get(sid)
+    if not hit:
+        return ""
+    icon = "🚨 負面重大訊息" if hit["level"] == "block" else "📰 重大訊息需確認"
+    return f"\n  {icon}：{md_safe('；'.join(hit['subjects'][:2]))}"
+
+
+def audit_positions(positions: list[dict[str, Any]], save: bool = False, header_note: str = "",
+                    material: dict | None = None) -> str:
     if not positions: return "📭 未解析到有效持倉。"
     old_map = {str(p.get("stock_id", "")).strip(): p for p in load_positions()}
     cap = float(os.environ.get("TOTAL_CAPITAL", "200000") or 200000)
     lines = [f"🩺 *持倉移動停利健檢報告*\n{'✅ 已同步雲端庫存 (Upsert)' if save else '👀 純健檢模式（未異動庫存）'}"]
     if header_note: lines.append(header_note)
     merged, items_val, total_val, total_mv = dict(old_map), [], 0.0, 0.0
+    core_cost, core_mv = 0.0, 0.0
     for pos in positions:
         sid, name, cost, shares = str(pos["stock_id"]).strip(), md_safe(pos.get("name", "")), float(pos["avg_cost"]), int(pos.get("shares", 0))
         try:
@@ -68,6 +81,15 @@ def audit_positions(positions: list[dict[str, Any]], save: bool = False, header_
                 st, lbl = "archetype_etf", "指數ETF配置 (季線/12%寬幅防護)"
             else:
                 st, lbl, _ = classify_stock_archetype(px, get_fundamental(sid))
+            if is_core_holding(sid):
+                # 核心持股：長期持有，不套用停損與月線出場，也不計入策略水位
+                merged[sid] = {**old_map.get(sid, {}), **pos}
+                pnl = (c_px / cost - 1) * 100 if cost > 0 else 0.0
+                core_cost += cost * shares if shares > 0 else 0.0
+                core_mv += c_px * shares if shares > 0 else 0.0
+                lines.append(f"• *{sid} {name}* ({f'{shares:,}股 | ' if shares > 0 else ''}成本 {cost:.2f} → 現價 {c_px:.2f} | {pnl:+.1f}%)\n"
+                             f"  🏛 核心持股：長期持有，不套用停損與月線出場，不計入策略水位{_material_line(sid, material)}")
+                continue
             peak = max(float(old_map.get(sid, {}).get("peak_price", 0) or 0), cost, c_px)
             old = old_map.get(sid, {})
             sl = _position_stop_pct(pos, old, px, st)
@@ -83,15 +105,19 @@ def audit_positions(positions: list[dict[str, Any]], save: bool = False, header_
             total_val += cv
             total_mv += mv
             items_val.append((sid, name, is_etf, cv))
-            lines.append(f"• *{sid} {name}* ({f'{shares:,}股 | ' if shares > 0 else ''}成本 {cost:.2f} → 現價 {c_px:.2f} | {h['pnl_pct']:+.1f}%)\n  基因：{lbl.replace('nan%', 'N/A')}（波段高 {peak:.2f}）\n  {h['advice']}")
+            lines.append(f"• *{sid} {name}* ({f'{shares:,}股 | ' if shares > 0 else ''}成本 {cost:.2f} → 現價 {c_px:.2f} | {h['pnl_pct']:+.1f}%)\n  基因：{lbl.replace('nan%', 'N/A')}（波段高 {peak:.2f}）\n  {h['advice']}{_material_line(sid, material)}")
         except Exception as e:
             lines.append(f"• *{sid} {name}*：⚠️ 健檢失敗 ({e})")
     if total_val > 0 and cap > 0:
         expo_pct = total_val / cap * 100
         conc = [f"{s}({v/total_val*100:.0f}%)" for s, _, etf, v in items_val if not etf and v / total_val > 0.25]
-        lines.append(f"\n💰 *資金水位（以投入成本計）*：成本 ${total_val:,.0f} / 總資金 ${cap:,.0f}（水位 *{expo_pct:.1f}%*，上限 70% 剩餘 ${max(0, cap*0.7-total_val):,.0f}）")
+        lines.append(f"\n💰 *策略水位（以投入成本計，不含核心持股）*：成本 ${total_val:,.0f} / 總資金 ${cap:,.0f}（水位 *{expo_pct:.1f}%*，上限 70% 剩餘 ${max(0, cap*0.7-total_val):,.0f}）")
         lines.append(f"📊 目前市值 ${total_mv:,.0f}（未實現損益 {total_mv-total_val:+,.0f}）")
         if conc: lines.append(f"⚠️ *單一個股集中度過高(>25%)*：{'、'.join(conc)}")
+    elif cap > 0:
+        lines.append(f"\n💰 *策略水位*：目前沒有策略持股（水位 0%，上限 70% 可配置 ${cap*0.7:,.0f}）")
+    if core_cost > 0:
+        lines.append(f"🏛 核心持股成本 ${core_cost:,.0f}｜市值 ${core_mv:,.0f}（{core_mv-core_cost:+,.0f}）")
     if save: save_positions(list(merged.values()))
     return "\n".join(lines)
 
@@ -196,6 +222,6 @@ def buy_positions(tokens: list[str]) -> str:
             logs.append(f"🆕 *{sid} {name}* 建倉 {qty:,} 股 @ {px:.2f}{stop_txt}")
     save_positions(list(pos_map.values()))
     cap = float(os.environ.get("TOTAL_CAPITAL", "200000") or 200000)
-    est_val = sum(int(p.get("shares", 0)) * float(p.get("avg_cost") or 0) for p in pos_map.values())
-    warn = f"\n⚠️ 投入成本水位 {est_val/cap*100:.1f}% 已超過 70% 上限！" if cap > 0 and est_val > cap * 0.7 else ""
+    est_val = strategy_cost(list(pos_map.values()))  # 核心持股不計入
+    warn = f"\n⚠️ 策略投入成本水位 {est_val/cap*100:.1f}% 已超過 70% 上限！" if cap > 0 and est_val > cap * 0.7 else ""
     return "\n".join(logs) + f"\n📦 目前庫存共 {len(pos_map)} 檔{warn}"
