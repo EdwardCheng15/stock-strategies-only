@@ -165,6 +165,10 @@ def main():
             print(f"  → 尚未有出場的訊號（追蹤中 {stats.get('tracking', 0)} 筆）")
         for reason, b in (stats.get("blocked") or {}).items():
             print(f"  → 被擋下（{reason}）已出場 {b['count']} 筆，平均 {b['avg_ret']:+.2f}%")
+        if stats.get("signal_b"):
+            sb = stats["signal_b"]
+            print(f"  → 觀察訊號 B：已出場 {sb['count']} 筆｜追蹤中 {sb['tracking']} 筆"
+                  + (f"｜平均 {sb['avg_ret']:+.2f}%" if sb.get("avg_ret") is not None else ""))
     except Exception as e:
         print(f"⚠️ Performance 追蹤失敗: {e}", file=sys.stderr)
         stats = None
@@ -268,6 +272,17 @@ def _format_perf_message(stats: dict) -> str:
             verdict = "擋對了" if b["avg_ret"] <= 0 else "可能擋掉獲利"
             lines.append(f"  • {reason}：{b['count']} 筆｜平均 {b['avg_ret']:+.2f}%｜勝率 {b['winrate']}%（{verdict}）")
         lines.append("  _樣本少於 20 筆時參考就好_")
+    b = stats.get("signal_b")
+    if b:
+        if b["count"]:
+            lines.append(f"📈 *觀察訊號 B（營收加速突破）*：已出場 {b['count']} 筆｜平均 {b['avg_ret']:+.2f}%｜"
+                         f"中位數 {b['median']:+.2f}%｜勝率 {b['winrate']}%"
+                         + (f"｜相對 0050 {b['avg_alpha']:+.2f}" if b.get("avg_alpha") is not None else "")
+                         + f"｜追蹤中 {b['tracking']}")
+            if b["count"] < 30:
+                lines.append("  _滿 30 筆再評估要不要升級成 BUY 條件_")
+        else:
+            lines.append(f"📈 *觀察訊號 B（營收加速突破）*：追蹤中 {b['tracking']} 筆，尚未出場")
     lines += [
         f"_規則：隔天開盤進場、ATR 停損、{exit_rule_text().replace('出場：', '')}_",
         "_完整紀錄見 Google Sheet『Performance』分頁_",

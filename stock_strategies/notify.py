@@ -525,6 +525,15 @@ def format_candidates(
         lines.append("🟢 今日無 BUY 候選")
     lines.append("")
 
+    b_hits = [s for s in signals if s.get("signal_b")]
+    if b_hits:
+        lines.append("📈 *觀察訊號：營收加速突破*（回測樣本少，只標記不發 BUY，成績單追蹤中）")
+        for s in b_hits:
+            yo = " → ".join(f"{y:+.0f}%" for y in s["signal_b"].get("yoy", []))
+            act = {"BUY": "同時是 BUY", "WATCH": "WATCH"}.get(s.get("action"), s.get("action", ""))
+            lines.append(f"• {s['stock_id']} {s['name']}｜營收 YoY {yo}｜{act}")
+        lines.append("")
+
     if watches:
         lines.append(f"🟡 *WATCH 前 {min(watch_limit, len(watches))} 名*")
         for s in watches[:watch_limit]:
