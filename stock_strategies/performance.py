@@ -11,6 +11,8 @@
 另外：
 - 被濾網擋下的訊號（kind=BLOCKED）也用同樣規則追蹤，統計時與 BUY 分開，用來檢驗濾網有沒有用。
 - alpha_t5 / alpha_t20 / alpha_exit：同期間個股報酬減去 0050 報酬（百分點），看選股有沒有贏過大盤 ETF。
+- 月線基準（kind=BASELINE）：觀察名單中「今天剛站上上揚月線」的股票，不管評分一律記一筆，
+  用同樣規則追蹤。系統 BUY 要長期贏過它，評分才算有用。同一檔還在追蹤中就不重複記。
 """
 
 from datetime import datetime
@@ -27,6 +29,7 @@ ALPHA_CHECKPOINTS = (5, 20)
 BENCHMARK = "0050"
 BUY = "BUY"
 BLOCKED = "BLOCKED"
+BASELINE = "BASELINE"
 DONE = "完成"
 SKIPPED = "放棄（跳空）"
 TRACKING = "追蹤中"
@@ -71,7 +74,8 @@ def _simulate_exit(px: pd.DataFrame, entry_iloc: int, entry: float, stop: float,
 
 def kind_of(r: dict) -> str:
     """舊紀錄沒有 kind 欄位，一律視為 BUY。"""
-    return BLOCKED if str(r.get("kind", "")).strip().upper() == BLOCKED else BUY
+    k = str(r.get("kind", "")).strip().upper()
+    return k if k in (BLOCKED, BASELINE) else BUY
 
 
 def _bench_frame():
@@ -204,20 +208,15 @@ def update_performance(existing: list[dict], today_signals: list[dict]) -> list[
                 r["status"] = TRACKING
 
     today = datetime.now().strftime("%Y-%m-%d")
-    keys = {(str(r.get("signal_date", "")), str(r.get("stock_id", ""))) for r in records}
-    for s in today_signals:
-        if s.get("action") == "BUY":
-            kind, reason = BUY, ""
-            alloc = _parse_float(s.get("allocated_size_pct"))
-            if alloc is not None and alloc <= 0:
-                reason = "水位已滿（仍追蹤）"
-        elif s.get("blocked_by"):
-            kind, reason = BLOCKED, str(s.get("blocked_by"))
-        else:
-            continue
+    keys = {(str(r.get("signal_date", "")), str(r.get("stock_id", "")), kind_of(r)) for r in records}
+    baseline_open = {str(r.get("stock_id", "")) for r in records
+                     if kind_of(r) == BASELINE and str(r.get("status", "")).strip() == TRACKING}
+
+    def _add(s: dict, kind: str, reason: str) -> None:
         sig_date, sid = str(s.get("date", today)), str(s.get("stock_id", ""))
-        if (sig_date, sid) in keys:
-            continue
+        if (sig_date, sid, kind) in keys:
+            return
+        keys.add((sig_date, sid, kind))
         entry_close = _parse_float(s.get("entry_price"))
         stop_pct = _parse_float(s.get("stop_loss_pct"))
         records.append({
@@ -232,6 +231,19 @@ def update_performance(existing: list[dict], today_signals: list[dict]) -> list[
             "stop_pct": round(stop_pct / 100, 4) if stop_pct else "",
             "status": TRACKING,
         })
+
+    for s in today_signals:
+        if s.get("action") == "BUY":
+            alloc = _parse_float(s.get("allocated_size_pct"))
+            _add(s, BUY, "水位已滿（仍追蹤）" if alloc is not None and alloc <= 0 else "")
+        elif s.get("blocked_by"):
+            _add(s, BLOCKED, str(s.get("blocked_by")))
+
+        trend = s.get("trend")
+        sid = str(s.get("stock_id", ""))
+        if isinstance(trend, dict) and trend.get("ma20_entry") and sid not in baseline_open:
+            _add(s, BASELINE, "")
+            baseline_open.add(sid)
     return records
 
 
@@ -268,9 +280,29 @@ def blocked_summary(records: list[dict]) -> dict:
             for k, v in groups.items()}
 
 
+def baseline_summary(records: list[dict]) -> dict:
+    """月線基準影子訊號的成績，用來跟系統 BUY 比較。"""
+    base = [r for r in records if kind_of(r) == BASELINE]
+    done = [r for r in base
+            if str(r.get("status", "")).strip() == DONE and _parse_float(r.get("ret_net")) is not None]
+    rets = [_parse_float(r.get("ret_net")) for r in done]
+    alphas = [a for a in (_parse_float(r.get("alpha_exit")) for r in done) if a is not None]
+    tracking = sum(1 for r in base if str(r.get("status", "")).strip() == TRACKING)
+    if not rets:
+        return {"count": 0, "tracking": tracking}
+    return {
+        "count": len(rets),
+        "avg_ret": round(float(np.mean(rets)), 2),
+        "winrate": round(sum(1 for x in rets if x > 0) / len(rets) * 100, 1),
+        "avg_alpha": round(float(np.mean(alphas)), 2) if alphas else None,
+        "tracking": tracking,
+    }
+
+
 def summary(records: list[dict]) -> dict:
-    """統計已出場的 BUY 訊號（不含開盤跳空放棄的、不含被濾網擋下的）。"""
+    """統計已出場的 BUY 訊號（不含開盤跳空放棄的、不含被濾網擋下的、不含月線基準）。"""
     blocked = blocked_summary(records)
+    baseline = baseline_summary(records)
     records = [r for r in records if kind_of(r) == BUY]
     done = [r for r in records
             if str(r.get("status", "")).strip() == DONE and _parse_float(r.get("ret_net")) is not None]
@@ -280,7 +312,7 @@ def summary(records: list[dict]) -> dict:
     alphas = [_parse_float(r.get("alpha_exit")) for r in done]
     alphas = [a for a in alphas if a is not None]
     if not rets:
-        return {"count": 0, "skipped": skipped, "tracking": tracking, "blocked": blocked}
+        return {"count": 0, "skipped": skipped, "tracking": tracking, "blocked": blocked, "baseline": baseline}
     wins = [x for x in rets if x > 0]
     losses = [-x for x in rets if x <= 0]
     reasons: dict[str, int] = {}
@@ -298,4 +330,5 @@ def summary(records: list[dict]) -> dict:
         "tracking": tracking,
         "avg_alpha": round(float(np.mean(alphas)), 2) if alphas else None,
         "blocked": blocked,
+        "baseline": baseline,
     }

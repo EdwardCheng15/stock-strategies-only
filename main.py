@@ -165,6 +165,10 @@ def main():
             print(f"  → 尚未有出場的訊號（追蹤中 {stats.get('tracking', 0)} 筆）")
         for reason, b in (stats.get("blocked") or {}).items():
             print(f"  → 被擋下（{reason}）已出場 {b['count']} 筆，平均 {b['avg_ret']:+.2f}%")
+        base = stats.get("baseline") or {}
+        if base.get("count"):
+            print(f"  → 月線基準 已出場 {base['count']} 筆，平均 {base['avg_ret']:+.2f}%，勝率 {base['winrate']}%")
+        print(f"  → 月線基準 追蹤中 {base.get('tracking', 0)} 筆")
     except Exception as e:
         print(f"⚠️ Performance 追蹤失敗: {e}", file=sys.stderr)
         stats = None
@@ -268,6 +272,14 @@ def _format_perf_message(stats: dict) -> str:
             verdict = "擋對了" if b["avg_ret"] <= 0 else "可能擋掉獲利"
             lines.append(f"  • {reason}：{b['count']} 筆｜平均 {b['avg_ret']:+.2f}%｜勝率 {b['winrate']}%（{verdict}）")
         lines.append("  _樣本少於 20 筆時參考就好_")
+    base = stats.get("baseline") or {}
+    if base.get("count"):
+        diff = stats["avg_ret"] - base["avg_ret"]
+        verdict = "評分有加分" if diff > 0 else "評分沒有贏過簡單規則"
+        lines.append("📏 *月線基準*（剛站上上揚月線就買，不看評分）：")
+        alpha = f"｜相對 0050 {base['avg_alpha']:+.2f}" if base.get("avg_alpha") is not None else ""
+        lines.append(f"  已出場 {base['count']} 筆｜平均 {base['avg_ret']:+.2f}%｜勝率 {base['winrate']}%{alpha}")
+        lines.append(f"  系統 BUY − 基準 = {diff:+.2f} 個百分點（{verdict}；兩邊都 30 筆以上才有意義）")
     lines += [
         f"_規則：隔天開盤進場、ATR 停損、{exit_rule_text().replace('出場：', '')}_",
         "_完整紀錄見 Google Sheet『Performance』分頁_",

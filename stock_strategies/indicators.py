@@ -85,3 +85,15 @@ def tech_score_at(row: pd.Series, params: dict | None = None) -> dict:
             score += max_per * 0.4
 
     return {"score": int(round(score)), "signals": signals}
+
+
+def ma_trend_entry(close: pd.Series, ma_days: int = 20, slope_days: int = 5) -> bool:
+    """月線基準：今天收盤剛站上月線（昨天還在月線下），且月線比 slope_days 天前高（上揚）。"""
+    c = pd.Series(close, dtype=float).reset_index(drop=True)
+    if len(c) < ma_days + slope_days + 1:
+        return False
+    ma = c.rolling(ma_days).mean()
+    today_above = c.iloc[-1] > ma.iloc[-1]
+    yesterday_above = c.iloc[-2] > ma.iloc[-2]
+    rising = ma.iloc[-1] > ma.iloc[-1 - slope_days]
+    return bool(today_above and not yesterday_above and rising)

@@ -5,7 +5,7 @@ import pandas as pd
 
 from .config import CONFIG
 from .data import get_fundamental, get_price_history
-from .indicators import add_indicators, tech_score_at
+from .indicators import add_indicators, ma_trend_entry, tech_score_at
 from .backtest import backtest
 from .notify import md_safe
 from .risk import stop_pct_from_atr
@@ -242,6 +242,7 @@ def evaluate(stock_id: str, name: str, strategy: dict | None = None) -> Optional
                 "pct_from_high": round(pct_from_high, 1),
                 "above_ma20": bool(above_ma20),
                 "above_ma60": bool(above_ma60),
+                "ma20_entry": ma_trend_entry(px["close"]),  # 月線基準影子訊號（只追蹤，不影響 BUY）
             },
             "entry_price": entry,
             "bar_date": str(px["date"].iloc[-1])[:10] if "date" in px.columns else "",
