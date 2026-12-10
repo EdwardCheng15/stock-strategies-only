@@ -4,7 +4,7 @@
 
 **Goal:** 用全市場、還原除權息的日 K，回測策略 A（A0~A3、R2）與對手 B、0050 買進持有，依設計文件的四條判定標準給出「通過／不通過／證據不足」。
 
-**Architecture:** 暫存程式放在 repo 內的 `scratch_strategy_a/`（只加進 `.git/info/exclude`，不進 git，結案後刪除）。資料一律經 `stock_strategies.cache.fetch_finmind_cached` 抓取並落在既有 `.cache/`，可中斷續抓。訊號以「日期 × 股票」寬表向量化計算；組合模擬逐日事件迴圈。
+**Architecture:** 程式放在獨立私人 repo `EdwardCheng15/strategy-a-backtest`（本機 `~/strategy-a-backtest`，以 conftest 匯入 `~/stock-strategies-only` 的 `stock_strategies`），結案後詢問使用者是否刪除。資料一律經 `stock_strategies.cache.fetch_finmind_cached` 抓取並落在既有 `.cache/`，可中斷續抓。訊號以「日期 × 股票」寬表向量化計算；組合模擬逐日事件迴圈。
 
 **Tech Stack:** Python 3.12、pandas、numpy、pytest（`uv run`）
 
@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- 回測／對照腳本不進 git、跑完刪除（使用者規則）；只有本計畫與設計文件進 git
+- 回測程式不進選股 repo；放在私人 repo `strategy-a-backtest`，結案後問使用者要不要刪
 - 只用訊號當時可知的資料；財報可用日 Q1→5/15、Q2→8/14、Q3→11/14、Q4→次年 3/31；月營收次月 10 日後
 - 股票範圍：上市＋上櫃 4 碼普通股，排除 ETF／權證／特別股／存託憑證；前 20 日平均成交金額 ≥ 5,000 萬元；含 2016 年後下市股
 - 大盤多頭：加權收盤 > 60MA 且 60MA > 20 個交易日前的 60MA
@@ -41,25 +41,24 @@
 ### Task 1: 全市場資料下載（背景、可續抓）
 
 **Files:**
-- Create: `scratch_strategy_a/fetch_all.py`、`scratch_strategy_a/universe.py`
-- Test: `scratch_strategy_a/tests/test_universe.py`
+- Create: `fetch_all.py`、`universe.py`
+- Test: `tests/test_universe.py`
 
 **Interfaces:**
 - Produces: `universe.common_stocks(info: pd.DataFrame, delisted: pd.DataFrame, since="2016-01-01") -> pd.DataFrame`（欄位 stock_id, name, industry, delisted_date|NaT）
 - Produces: `fetch_all.main()`：依序對每檔抓 `TaiwanStockPrice`、`TaiwanStockDividendResult`（start 2015-06-01），遇 `FinMindRateLimitError` 睡到下個整點續抓，已有快取者跳過；另抓 TAIEX 與 0050（0050 也要抓除權息，B 與買進持有都用還原價）
 
 - [ ] **Step 1: 寫失敗測試** `test_common_stocks_filters`：輸入含 `2330`、`0050`、`00632R`、`2881A`、`9103`(存託)、`3629` 與一筆 2018 下市 `1234`、一筆 2014 下市 `5678` → 回傳代號集合 == {`2330`,`3629`,`1234`}，`1234` 的 delisted_date == 2018 日期
-- [ ] **Step 2:** `uv run pytest scratch_strategy_a/tests -q` → FAIL（module 不存在）
+- [ ] **Step 2:** `uv run --project ~/stock-strategies-only pytest -q`（在 ~/strategy-a-backtest 執行） → FAIL（module 不存在）
 - [ ] **Step 3:** 實作 `common_stocks`：4 碼純數字、首碼不為 0、排除產業別含「存託憑證」者、下市日 < since 者排除
 - [ ] **Step 4:** 測試 PASS
-- [ ] **Step 5:** `.git/info/exclude` 加 `scratch_strategy_a/`；`git status` 不出現該資料夾
-- [ ] **Step 6:** 背景執行 `uv run python scratch_strategy_a/fetch_all.py`（run_in_background），印出進度「已完成 n/N」；預期總計約 8 小時
+- [ ] **Step 5:** 背景執行 `uv run python fetch_all.py`（run_in_background），印出進度「已完成 n/N」；預期總計約 8 小時
 
 ### Task 2: 還原除權息價格
 
 **Files:**
-- Create: `scratch_strategy_a/prices.py`
-- Test: `scratch_strategy_a/tests/test_prices.py`
+- Create: `prices.py`
+- Test: `tests/test_prices.py`
 
 **Interfaces:**
 - Produces: `adjust_prices(px: pd.DataFrame, div: pd.DataFrame) -> pd.DataFrame`（同欄位 open/high/low/close，volume 不變；向後還原：除權息日之前的價格乘以 `reference_price / before_price`，連乘）
@@ -73,8 +72,8 @@
 ### Task 3: 訊號
 
 **Files:**
-- Create: `scratch_strategy_a/signals.py`
-- Test: `scratch_strategy_a/tests/test_signals.py`
+- Create: `signals.py`
+- Test: `tests/test_signals.py`
 
 **Interfaces:**
 - Consumes: `load_panel` 的寬表
@@ -94,8 +93,8 @@
 ### Task 4: 組合模擬
 
 **Files:**
-- Create: `scratch_strategy_a/sim.py`
-- Test: `scratch_strategy_a/tests/test_sim.py`
+- Create: `sim.py`
+- Test: `tests/test_sim.py`
 
 **Interfaces:**
 - Consumes: `entry_signals`、`regime`、`rs126`、`stock_strategies.risk.stop_pct_from_atr`
@@ -118,8 +117,8 @@
 ### Task 5: 指標與判定
 
 **Files:**
-- Create: `scratch_strategy_a/metrics.py`
-- Test: `scratch_strategy_a/tests/test_metrics.py`
+- Create: `metrics.py`
+- Test: `tests/test_metrics.py`
 
 **Interfaces:**
 - Produces: `metrics(res: Result) -> dict`（cagr, mdd, calmar, exposure, n_trades, avg_ret, winrate, payoff, avg_ex_top3, yearly）
@@ -133,8 +132,8 @@
 ### Task 6: 測試組 A1/A2/A3 濾網
 
 **Files:**
-- Create: `scratch_strategy_a/filters.py`、在 `fetch_all.py` 加第二階段（流動性前 500 檔（開發期平均成交金額排序）抓 `TaiwanStockFinancialStatements`、`TaiwanStockMonthRevenue`）
-- Test: `scratch_strategy_a/tests/test_filters.py`
+- Create: `filters.py`、在 `fetch_all.py` 加第二階段（流動性前 500 檔（開發期平均成交金額排序）抓 `TaiwanStockFinancialStatements`、`TaiwanStockMonthRevenue`）
+- Test: `tests/test_filters.py`
 
 **Interfaces:**
 - Produces: `eps_ttm_positive(fs: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.Series[bool]`、`revenue_accel(rev, dates) -> pd.Series[bool]`、`winrate_ok(px, date) -> bool`（以 `stock_strategies.backtest.backtest` 對截至 date 前一日的資料計算，≥0.52 且樣本 ≥10）
@@ -148,11 +147,11 @@
 ### Task 7: 執行、凍結、驗證、回報、清除
 
 **Files:**
-- Create: `scratch_strategy_a/run.py`
+- Create: `run.py`
 
 - [ ] **Step 1:** 下載完成檢查：價格與除權息快取檔數 ≥ 範圍檔數 × 98%，缺漏清單印出
 - [ ] **Step 2:** 開發期跑 27 組參數 A0，依 Calmar 選定一組並印出，**之後不得再改**
 - [ ] **Step 3:** 開發期用選定參數跑 A0、R2、B、0050 持有；前 500 檔跑 A0(500)、A1、A2、A3
 - [ ] **Step 4:** 保留驗證期以同樣參數各跑一次
 - [ ] **Step 5:** 輸出 `verdict` 與各組指標表、測試組保留結果，在對話中回報（含倖存者偏差等已知限制）
-- [ ] **Step 6:** `rm -rf scratch_strategy_a`，移除 `.git/info/exclude` 該行；`git status` 乾淨
+- [ ] **Step 6:** 推上 `strategy-a-backtest`，詢問使用者是否刪除該 repo（不得自行刪除）
