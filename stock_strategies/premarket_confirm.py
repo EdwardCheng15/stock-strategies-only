@@ -191,29 +191,42 @@ def format_final_list(
     from .loader import merge_params, exit_rule_text
     trailing = merge_params(None).get("exit_mode", "trailing") == "trailing"
     buys = confirmed["buys"]
-    if buys:
+    def _is_full(s: dict) -> bool:
+        return _num(s.get("allocated_size_pct", s.get("position_pct"))) == 0
+
+    def _buy_lines(s: dict) -> None:
+        wr = _num(s.get("winrate"))
+        wr_txt = f"{wr*100:.0f}%" if wr is not None else "N/A"
+        pos_v = _num(s.get("allocated_size_pct", s.get("position_pct")))
+        pos = "額度已滿，不建議加倉" if pos_v == 0 else (f"{pos_v:g}%" if pos_v is not None else "—")
+        gap_cap = s.get("gap_cap_price")
+        exit_short = "保本後破月線出場" if trailing else f"目標 {s.get('target_price')}"
+        lines.append(f"*{s.get('stock_id')} {s.get('name')}* {s.get('signal_score')}分｜勝率 {wr_txt}")
+        lines.append(
+            f"  昨收 {s.get('entry_price')}｜開盤高於 *{gap_cap:.2f}*（+{s['gap_cap_pct']:.1f}%）放棄" if gap_cap else f"  昨收 {s.get('entry_price')}"
+        )
+        lines.append(f"  停損 {s.get('stop_loss_price')}｜{exit_short}｜部位 {pos}")
+        uv = s.get("us_verdict") or {}
+        if uv.get("level") not in (None, "none"):
+            from .us_market import VERDICT
+            e, lab = VERDICT[uv["level"]]
+            lines.append(f"  🇺🇸 供應鏈 {e}{lab}（{len(uv['chains'])} 條鏈平均 {uv['avg']:+.1f}%）")
+        if s.get("confirm_notes"):
+            lines.append(f"  ⚠️ {' / '.join(s['confirm_notes'])}")
+
+    ready = [s for s in buys if not _is_full(s)]
+    full = [s for s in buys if _is_full(s)]
+    if ready:
         lines.append("🟢 *可執行 BUY*")
-        for s in buys:
-            wr = _num(s.get("winrate"))
-            wr_txt = f"{wr*100:.0f}%" if wr is not None else "N/A"
-            pos_v = _num(s.get("allocated_size_pct", s.get("position_pct")))
-            pos = "額度已滿，不建議加倉" if pos_v == 0 else (f"{pos_v:g}%" if pos_v is not None else "—")
-            gap_cap = s.get("gap_cap_price")
-            exit_short = "保本後破月線出場" if trailing else f"目標 {s.get('target_price')}"
-            lines.append(f"*{s.get('stock_id')} {s.get('name')}* {s.get('signal_score')}分｜勝率 {wr_txt}")
-            lines.append(
-                f"  昨收 {s.get('entry_price')}｜開盤高於 *{gap_cap:.2f}*（+{s['gap_cap_pct']:.1f}%）放棄" if gap_cap else f"  昨收 {s.get('entry_price')}"
-            )
-            lines.append(f"  停損 {s.get('stop_loss_price')}｜{exit_short}｜部位 {pos}")
-            uv = s.get("us_verdict") or {}
-            if uv.get("level") not in (None, "none"):
-                from .us_market import VERDICT
-                e, lab = VERDICT[uv["level"]]
-                lines.append(f"  🇺🇸 供應鏈 {e}{lab}（{len(uv['chains'])} 條鏈平均 {uv['avg']:+.1f}%）")
-            if s.get("confirm_notes"):
-                lines.append(f"  ⚠️ {' / '.join(s['confirm_notes'])}")
+        for s in ready:
+            _buy_lines(s)
     else:
         lines.append("🟢 今日沒有可執行的 BUY")
+    if full:
+        lines.append("")
+        lines.append("🟡 *符合條件（水位已滿，僅供參考）*")
+        for s in full:
+            _buy_lines(s)
     lines.append("")
 
     if confirmed["downgraded"]:
@@ -235,7 +248,8 @@ def format_final_list(
         cands = {str(s.get("stock_id")): str(s.get("name", "")) for s in buys + confirmed["downgraded"] + watches}
         from .us_market import ACTION_TEXT
         acts = {
-            str(s.get("stock_id")): "BUY " + ACTION_TEXT.get((s.get("us_verdict") or {}).get("level"), "照計畫")
+            str(s.get("stock_id")): ("符合條件（水位已滿）" if _is_full(s) else
+                                     "BUY " + ACTION_TEXT.get((s.get("us_verdict") or {}).get("level"), "照計畫"))
             for s in buys
         }
         acts.update({str(s.get("stock_id")): "暫緩" for s in confirmed["downgraded"]})
