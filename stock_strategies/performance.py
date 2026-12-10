@@ -1,7 +1,8 @@
 """訊號效度追蹤（成績單）——用與回測、持倉健檢相同的出場規則追蹤每個 BUY
 
 每個盤後 BUY 都假設「隔天開盤進場」，之後逐日依實盤規則判斷出場：
-- 開盤高於放棄價（昨收 × (1 + max_gap_up_pct)）→ 記為「放棄（跳空）」，不計入績效
+- 開盤高於放棄價（昨收 × (1 + max_gap_up_pct)）→ 記為「放棄（跳空）」，不計入績效；
+  但仍以開盤價假設進場、照同樣規則算出假設報酬，另外統計，用來檢驗放棄線
 - 收盤 ≤ 防守價 → 隔天開盤出場（防守價：初始 = 進場價 × (1 - ATR 停損)；
   收盤波段高點達 +6% 後上移到進場價 = 保本）
 - 已保本且收盤跌破出場均線（預設月線）→ 隔天開盤停利出場
@@ -129,9 +130,9 @@ def update_performance(existing: list[dict], today_signals: list[dict]) -> list[
     pending: dict[str, list[dict]] = {}
     for r in records:
         st = str(r.get("status", "")).strip()
-        if st == SKIPPED or (st == DONE and _parse_float(r.get("ret_net")) is not None
-                             and _parse_float(r.get("t20_ret")) is not None):
-            continue  # 已出場且 T+20 也補齊才停止追蹤；舊版「完成」但沒有 ret_net 的紀錄會用新規則重算
+        if st in (DONE, SKIPPED) and _parse_float(r.get("ret_net")) is not None \
+                and _parse_float(r.get("t20_ret")) is not None:
+            continue  # 已出場（跳空放棄的是假設出場）且 T+20 也補齊才停止追蹤；缺的會用新規則補算
         sid = str(r.get("stock_id", "")).strip()
         if sid:
             pending.setdefault(sid, []).append(r)
@@ -163,9 +164,10 @@ def update_performance(existing: list[dict], today_signals: list[dict]) -> list[
 
             gap_cap = _parse_float(r.get("gap_cap")) or round(ref * (1 + max_gap), 2)
             r["gap_cap"] = gap_cap
-            if entry > gap_cap:
-                r.update({"status": SKIPPED, "exit_reason": "開盤超過放棄價"})
-                continue
+            # 跳空超過放棄價：實際不進場，但仍以開盤價假設進場、照同樣規則追蹤，用來檢驗放棄線
+            gap_skipped = entry > gap_cap
+            if gap_skipped:
+                r["status"] = SKIPPED
 
             stop = _parse_float(r.get("stop_pct"))
             if not stop or not 0 < stop < 1:
@@ -197,14 +199,14 @@ def update_performance(existing: list[dict], today_signals: list[dict]) -> list[
                         "exit_reason": reason,
                         "ret_net": round((ex_px / entry - 1 - cost) * 100, 2),
                         "hold_days": int(ex_i - entry_iloc + 1),
-                        "status": DONE,
+                        "status": SKIPPED if gap_skipped else DONE,
                     })
             if _parse_float(r.get("ret_net")) is not None and _parse_float(r.get("alpha_exit")) is None:
                 ep = _parse_float(r.get("exit_price"))
                 br = _bench_ret(bench, entry_date, str(r.get("exit_date", "")), end_on_open=True)
                 if ep and br is not None:
                     r["alpha_exit"] = round((ep / entry - 1) * 100 - br, 2)
-            if _parse_float(r.get("ret_net")) is None:
+            if _parse_float(r.get("ret_net")) is None and not gap_skipped:
                 r["status"] = TRACKING
 
     today = datetime.now().strftime("%Y-%m-%d")
@@ -299,10 +301,22 @@ def baseline_summary(records: list[dict]) -> dict:
     }
 
 
+def gap_skipped_summary(records: list[dict]) -> dict:
+    """BUY 因開盤跳空放棄、但假設用開盤價追進的成績。平均 ≤ 0 代表放棄線擋對了。"""
+    rets = [_parse_float(r.get("ret_net")) for r in records
+            if kind_of(r) == BUY and str(r.get("status", "")).strip() == SKIPPED]
+    rets = [x for x in rets if x is not None]
+    if not rets:
+        return {"count": 0}
+    return {"count": len(rets), "avg_ret": round(float(np.mean(rets)), 2),
+            "winrate": round(sum(1 for x in rets if x > 0) / len(rets) * 100, 1)}
+
+
 def summary(records: list[dict]) -> dict:
     """統計已出場的 BUY 訊號（不含開盤跳空放棄的、不含被濾網擋下的、不含月線基準）。"""
     blocked = blocked_summary(records)
     baseline = baseline_summary(records)
+    gap_skipped = gap_skipped_summary(records)
     records = [r for r in records if kind_of(r) == BUY]
     done = [r for r in records
             if str(r.get("status", "")).strip() == DONE and _parse_float(r.get("ret_net")) is not None]
@@ -312,7 +326,8 @@ def summary(records: list[dict]) -> dict:
     alphas = [_parse_float(r.get("alpha_exit")) for r in done]
     alphas = [a for a in alphas if a is not None]
     if not rets:
-        return {"count": 0, "skipped": skipped, "tracking": tracking, "blocked": blocked, "baseline": baseline}
+        return {"count": 0, "skipped": skipped, "tracking": tracking, "blocked": blocked, "baseline": baseline,
+                "gap_skipped": gap_skipped}
     wins = [x for x in rets if x > 0]
     losses = [-x for x in rets if x <= 0]
     reasons: dict[str, int] = {}
@@ -331,4 +346,5 @@ def summary(records: list[dict]) -> dict:
         "avg_alpha": round(float(np.mean(alphas)), 2) if alphas else None,
         "blocked": blocked,
         "baseline": baseline,
+        "gap_skipped": gap_skipped,
     }
