@@ -81,7 +81,7 @@ def main():
         print(f"⚠️ 全市場候選池取得失敗: {e}")
 
     # 2d. 省 API 額度：全市場候選先只用價格算技術分，過門檻才進完整評分（基本面＋V3.4 因子很耗額度）
-    dynamic_pool, prescreen_skipped = _prescreen_by_tech(dynamic_pool)
+    dynamic_pool, prescreen_skipped, baseline_extra = _prescreen_by_tech(dynamic_pool)
     print(f"  → 技術面初篩後保留 {len(dynamic_pool)} 檔，略過 {prescreen_skipped} 檔")
 
     combined_list = list(watchlist) + dynamic_pool
@@ -153,7 +153,8 @@ def main():
     print("更新 Performance 成績單...")
     try:
         existing_perf = read_performance()
-        updated_perf = update_performance(existing_perf, results)
+        # 初篩淘汰但剛站上上揚月線的股票只進月線基準，不寫進 Signals
+        updated_perf = update_performance(existing_perf, results + baseline_extra)
         write_performance(updated_perf)
         stats = perf_summary(updated_perf)
         if stats["count"] > 0:
@@ -165,6 +166,9 @@ def main():
             print(f"  → 尚未有出場的訊號（追蹤中 {stats.get('tracking', 0)} 筆）")
         for reason, b in (stats.get("blocked") or {}).items():
             print(f"  → 被擋下（{reason}）已出場 {b['count']} 筆，平均 {b['avg_ret']:+.2f}%")
+        gap = stats.get("gap_skipped") or {}
+        if gap.get("count"):
+            print(f"  → 跳空放棄（假設追進）已出場 {gap['count']} 筆，平均 {gap['avg_ret']:+.2f}%")
         base = stats.get("baseline") or {}
         if base.get("count"):
             print(f"  → 月線基準 已出場 {base['count']} 筆，平均 {base['avg_ret']:+.2f}%，勝率 {base['winrate']}%")
@@ -226,15 +230,21 @@ def main():
     print("✅ 完成")
 
 
-def _prescreen_by_tech(pool: list[dict], min_tech: float | None = None) -> tuple[list[dict], int]:
-    """只用（已快取的）日 K 計算技術分，低於 BUY 技術門檻的直接略過，不抓基本面與因子資料。"""
+def _prescreen_by_tech(pool: list[dict], min_tech: float | None = None) -> tuple[list[dict], int, list[dict]]:
+    """只用（已快取的）日 K 計算技術分，低於 BUY 技術門檻的直接略過，不抓基本面與因子資料。
+
+    被略過的股票若今天剛站上上揚月線，另外回傳一筆月線基準用的簡易紀錄（action=SKIP，只進 Performance），
+    讓基準涵蓋完整候選池，而不是只有技術分高的股票。
+    """
     from stock_strategies.data import get_price_history
-    from stock_strategies.indicators import add_indicators, tech_score_at
+    from stock_strategies.indicators import add_indicators, ma_trend_entry, tech_score_at
     from stock_strategies.loader import merge_params
+    from stock_strategies.risk import stop_pct_for_prices
 
     params = merge_params(None)
     threshold = float(min_tech if min_tech is not None else params["min_tech_score_for_buy"])
-    kept, skipped = [], 0
+    kept, skipped, baseline_extra = [], 0, []
+    today = datetime.now().strftime("%Y-%m-%d")
     for row in pool:
         try:
             px = get_price_history(str(row["stock_id"]), params["backtest_years"])
@@ -244,11 +254,21 @@ def _prescreen_by_tech(pool: list[dict], min_tech: float | None = None) -> tuple
             score = tech_score_at(add_indicators(px).iloc[-1], params)["score"]
             if score >= threshold:
                 kept.append(row)
-            else:
-                skipped += 1
+                continue
+            skipped += 1
+            if ma_trend_entry(px["close"]):
+                baseline_extra.append({
+                    "action": "SKIP",
+                    "date": today,
+                    "stock_id": str(row["stock_id"]),
+                    "name": row.get("name", ""),
+                    "entry_price": round(float(px["close"].iloc[-1]), 2),
+                    "stop_loss_pct": round(stop_pct_for_prices(px, params) * 100, 1),
+                    "trend": {"ma20_entry": True},
+                })
         except Exception:
             kept.append(row)  # 初篩失敗不擋，交給完整評分處理
-    return kept, skipped
+    return kept, skipped, baseline_extra
 
 
 def _format_perf_message(stats: dict) -> str:
@@ -272,6 +292,11 @@ def _format_perf_message(stats: dict) -> str:
             verdict = "擋對了" if b["avg_ret"] <= 0 else "可能擋掉獲利"
             lines.append(f"  • {reason}：{b['count']} 筆｜平均 {b['avg_ret']:+.2f}%｜勝率 {b['winrate']}%（{verdict}）")
         lines.append("  _樣本少於 20 筆時參考就好_")
+    gap = stats.get("gap_skipped") or {}
+    if gap.get("count"):
+        verdict = "放棄是對的" if gap["avg_ret"] <= 0 else "放棄可能錯過獲利"
+        lines.append(f"🦘 *跳空放棄的訊號*（假設用開盤價追進）：{gap['count']} 筆｜平均 {gap['avg_ret']:+.2f}%｜"
+                     f"勝率 {gap['winrate']}%（{verdict}）")
     base = stats.get("baseline") or {}
     if base.get("count"):
         diff = stats["avg_ret"] - base["avg_ret"]
