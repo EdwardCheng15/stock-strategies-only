@@ -303,7 +303,11 @@ def fetch_finmind_cached(
         if len(df):
             _write_cache(dataset, data_id, df)
 
-    # 切片
+    return _slice_dates(df, start_date, end_date)
+
+
+def _slice_dates(df: pd.DataFrame, start_date: str, end_date: str | None) -> pd.DataFrame:
+    """依 [start_date, end_date] 切片並依日期排序（end_date 杜絕抓進未來）。"""
     if "date" in df.columns and len(df):
         df = df[df["date"] >= pd.to_datetime(start_date)]
         if end_date:

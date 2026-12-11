@@ -115,3 +115,19 @@ def test_financial_statements_use_quarterly_freshness():
                        pd.DataFrame({"date": pd.to_datetime(["2026-03-31"])}))
     assert cache._is_fresh("TaiwanStockBalanceSheet", "TEST_Q2", None,
                            today=pd.Timestamp("2026-06-15")) is True
+
+
+def test_rate_limited_with_stale_cache_falls_back_to_cache(monkeypatch):
+    """增量更新被限流時，應回傳（切片後的）舊快取，而不是崩潰（_slice_dates 未定義的回歸）。"""
+    _patch_api(monkeypatch, [[
+        {"date": "2024-01-02", "close": 10},
+        {"date": "2024-01-05", "close": 12},
+    ]])
+    cache.fetch_finmind_cached("TaiwanStockPrice", "2330", "2024-01-01")
+
+    def limited(params, timeout, max_retries):
+        raise cache.FinMindRateLimitError("limited")
+
+    monkeypatch.setattr(cache, "_rate_limited_get", limited)
+    df = cache.fetch_finmind_cached("TaiwanStockPrice", "2330", "2024-01-03")
+    assert df["date"].tolist() == [pd.Timestamp("2024-01-05")]
