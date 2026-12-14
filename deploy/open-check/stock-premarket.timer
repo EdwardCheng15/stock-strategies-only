@@ -1,0 +1,10 @@
+[Unit]
+Description=盤前最終清單（原 GitHub Actions premarket.yml） 07:35 (Mon-Fri, Asia/Taipei)
+
+[Timer]
+OnCalendar=Mon..Fri 07:35 Asia/Taipei
+Persistent=false
+Unit=stock-premarket.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=盤後選股（原 GitHub Actions daily.yml） 18:15 (Mon-Fri, Asia/Taipei)
+
+[Timer]
+OnCalendar=Mon..Fri 18:15 Asia/Taipei
+Persistent=false
+Unit=stock-daily.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=盤後選股（原 GitHub Actions daily.yml）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/stock-strategies-only
+ExecStart=/home/ubuntu/.local/bin/uv run --no-dev python -u main.py
+TimeoutStartSec=5400
+# 與 OKX 機器人同一台：限制記憶體、降低優先序；記憶體不足時優先砍這個工作，不是機器人
+MemoryHigh=450M
+MemoryMax=600M
+Nice=10
+IOSchedulingClass=idle

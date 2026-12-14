@@ -9,3 +9,6 @@ User=ubuntu
 WorkingDirectory=/home/ubuntu/stock-strategies-only
 ExecStart=/home/ubuntu/.local/bin/uv run --no-dev python open_check.py --phase %i
 TimeoutStartSec=600
+MemoryHigh=300M
+MemoryMax=450M
+Nice=10
