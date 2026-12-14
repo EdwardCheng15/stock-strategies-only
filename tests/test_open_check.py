@@ -117,3 +117,61 @@ def test_watch_triggers():
     quotes = {"3711": q("3711", last=180.0, vol=6000), "2330": q("2330", last=1200.0, vol=1000)}
     hist = {"3711": {"high20": 175.0, "avg20": 10_000_000}, "2330": {"high20": 1150.0, "avg20": 30_000_000}}
     assert oc.watch_triggers(watch, quotes, hist) == ["3711"]  # 2330 量不足
+
+
+# ---------- 第 10 項：訊息與 Performance ----------
+def _ctx():
+    return {
+        "date": "2026-12-10", "taiex_open_pct": -0.3, "night_pct": 2.77, "night_note": "開盤與夜盤方向相反",
+        "fallback": False, "exposure_note": "💰 策略水位 40%，上限 40%，額度已滿",
+        "buys": [
+            {"stock_id": "3163", "name": "波若威", "verdict": "跳空放棄", "open": 436.0, "gap_cap": 433.15, "stop_price": 355.72, "vol_ratio": 0.12},
+            {"stock_id": "8069", "name": "元太", "verdict": "可進場", "open": 135.0, "gap_cap": 139.72, "stop_price": 114.75, "vol_ratio": None},
+        ],
+        "holdings": [{"stock_id": "2454", "name": "聯發科", "open": 910.0, "stop": 920.0, "pct_below": 1.09}],
+        "watch": [{"stock_id": "3711", "name": "日月光", "open_pct": 1.1}],
+    }
+
+
+def test_format_0905_contains_verdicts():
+    msg = oc.format_0905(_ctx())
+    assert "⛔ 3163" in msg and "✅ 8069" in msg
+    assert "開盤與夜盤方向相反" in msg and "額度已滿" in msg
+    assert "2454" in msg and "3711" in msg and "-0.30%" in msg
+
+
+def test_format_0905_fallback_note():
+    ctx = dict(_ctx(), fallback=True)
+    assert "盤前確認沒有執行" in oc.format_0905(ctx)
+
+
+def test_format_0930_none_when_quiet():
+    assert oc.format_0930({"date": "2026-12-10", "fades": [], "triggers": []}) is None
+    msg = oc.format_0930({"date": "2026-12-10", "triggers": [{"stock_id": "3711", "name": "日月光"}],
+                          "fades": [{"stock_id": "3163", "name": "波若威", "open": 436.0, "price": 412.5, "below_prev": True}]})
+    assert "3163" in msg and "跌破昨收" in msg and "3711" in msg
+
+
+def test_mark_perf_0905_and_0930():
+    perf = [{"signal_date": DAY, "stock_id": "3163", "kind": "BUY"},
+            {"signal_date": DAY, "stock_id": "2330", "kind": "BASELINE"},
+            {"signal_date": "2026-12-01", "stock_id": "3163", "kind": "BUY"}]
+    quotes = {"3163": q("3163", open_=436.0, last=436.0, vol=1200), "2330": q("2330", open_=1000.0, last=990.0),
+              "t00": q("t00", open_=36700.0, prev=36800.0)}
+    n = oc.mark_perf(perf, DAY, "0905", quotes, {"verdicts": {"3163": "跳空放棄"}, "vol_ratios": {"3163": 0.12},
+                                                   "taiex_open_pct": -0.27, "night_pct": 2.77})
+    assert n == 2
+    assert perf[0]["open_px"] == 436.0 and perf[0]["open_check"] == "跳空放棄" and perf[0]["open_vol_ratio"] == 0.12
+    assert perf[1]["open_px"] == 1000.0 and "open_check" not in perf[1]
+    assert perf[0]["night_pct"] == 2.77 and "open_px" not in perf[2]
+
+    perf2 = [{"signal_date": DAY, "stock_id": "3163", "kind": "BUY"}]
+    late = {"3163": q("3163", open_=436.0, last=412.5)}
+    oc.mark_perf(perf2, DAY, "0930", late, {})
+    assert perf2[0]["px_0930"] == 412.5 and perf2[0]["fade_0930"] is True and perf2[0]["open_px"] == 436.0
+
+
+def test_headers_extended():
+    from stock_strategies.sheet import PERFORMANCE_HEADERS
+    for col in ("open_px", "open_check", "open_vol_ratio", "px_0930", "fade_0930", "taiex_open_pct", "night_pct"):
+        assert col in PERFORMANCE_HEADERS

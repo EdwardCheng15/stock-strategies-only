@@ -185,6 +185,7 @@ PERFORMANCE_HEADERS = [
     "t5_date", "t5_close", "t5_ret", "alpha_t5",
     "t10_date", "t10_close", "t10_ret",
     "t20_date", "t20_close", "t20_ret", "alpha_t20",
+    "open_px", "open_check", "open_vol_ratio", "px_0930", "fade_0930", "taiex_open_pct", "night_pct",
 ]
 # kind：BUY = 系統發出的買進訊號；BLOCKED = 原本達到 BUY 但被濾網擋下（block_reason 說明原因），
 #       一樣用相同規則追蹤，用來檢驗每條濾網是幫你避開虧損還是讓你錯過獲利。

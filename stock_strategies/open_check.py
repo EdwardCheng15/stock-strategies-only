@@ -120,3 +120,96 @@ def watch_triggers(watch: list[dict], quotes: dict[str, Quote], hist: dict[str, 
         if q and q.price and h.get("high20") and q.price > h["high20"] and r is not None and r >= WATCH_VOL_MIN:
             out.append(sid)
     return out
+
+
+# ---------- 訊息 ----------
+VERDICT_ICON = {"可進場": "✅", "跳空放棄": "⛔", "跌破停損": "⚠️", "無法成交": "🔒", "尚無成交價": "⏳"}
+
+
+def _pct(v: float | None) -> str:
+    return "—" if v is None else f"{v:+.2f}%"
+
+
+def format_0905(ctx: dict) -> str:
+    from .notify import md_safe
+    lines = [f"🔔 *開盤檢查* {ctx['date']} 09:05"]
+    head = f"加權開盤 {_pct(ctx.get('taiex_open_pct'))}"
+    if ctx.get("night_pct") is not None:
+        head += f"｜夜盤 {_pct(ctx['night_pct'])}"
+    lines.append(head)
+    if ctx.get("night_note"):
+        lines.append(f"⚠️ {ctx['night_note']}")
+    if ctx.get("exposure_note"):
+        lines.append(ctx["exposure_note"])
+    if ctx.get("fallback"):
+        lines.append("⚠️ 今天盤前確認沒有執行，以下為盤後候選的 BUY")
+    lines.append("")
+    lines.append("*BUY*")
+    if not ctx.get("buys"):
+        lines.append("今天沒有 BUY")
+    for b in ctx.get("buys", []):
+        icon = VERDICT_ICON.get(b["verdict"], "•")
+        detail = f"開 {b['open']}" if b.get("open") else "尚無開盤價"
+        if b.get("gap_cap"):
+            detail += f"（放棄價 {b['gap_cap']}）"
+        if b.get("stop_price"):
+            detail += f"｜停損 {b['stop_price']}"
+        if b.get("vol_ratio") is not None:
+            detail += f"｜量 {b['vol_ratio']:.0%} 均量"
+        lines.append(f"{icon} {b['stock_id']} {md_safe(b['name'])} {b['verdict']}：{detail}")
+    if ctx.get("holdings"):
+        lines += ["", "*持股*"]
+        for h in ctx["holdings"]:
+            lines.append(f"⚠️ {h['stock_id']} {md_safe(h['name'])} 開 {h['open']}，低於停損 {h['stop']}（{h['pct_below']:.1f}%）；收盤仍在停損下就出場")
+    if ctx.get("watch"):
+        lines += ["", f"*WATCH 前 {len(ctx['watch'])}*"]
+        lines.append("｜".join(f"{w['stock_id']} {md_safe(w['name'])} {_pct(w.get('open_pct'))}" for w in ctx["watch"]))
+    lines += ["", "_只供參考，不會自動下單；出場仍依收盤規則_"]
+    return "\n".join(lines)
+
+
+def format_0930(ctx: dict) -> str | None:
+    from .notify import md_safe
+    if not ctx.get("fades") and not ctx.get("triggers"):
+        return None
+    lines = [f"🕤 *09:30 追蹤* {ctx['date']}"]
+    if ctx.get("fades"):
+        lines.append("*開高走低*")
+        for f in ctx["fades"]:
+            tail = "，已跌破昨收" if f["below_prev"] else ""
+            lines.append(f"📉 {f['stock_id']} {md_safe(f['name'])} 開 {f['open']} → 現 {f['price']}{tail}")
+    if ctx.get("triggers"):
+        lines.append("*WATCH 盤中站上 20 日高且放量（可能明天轉 BUY）*")
+        lines.append("、".join(f"{t['stock_id']} {md_safe(t['name'])}" for t in ctx["triggers"]))
+    return "\n".join(lines)
+
+
+# ---------- Performance ----------
+def mark_perf(perf: list[dict], batch_day: str, phase: str, quotes: dict[str, Quote], extra: dict) -> int:
+    """把開盤資料寫到當批紀錄（任何 kind）。0905：開盤價、判斷（只 BUY）、量比、加權與夜盤；0930：09:30 價與是否走弱。"""
+    n = 0
+    for r in perf:
+        if str(r.get("signal_date")) != batch_day:
+            continue
+        q = quotes.get(str(r.get("stock_id")))
+        if q is None or q.open is None:
+            continue
+        if phase == "0905":
+            r["open_px"] = q.open
+            sid = str(r.get("stock_id"))
+            if str(r.get("kind", "BUY")).upper() == "BUY" and sid in extra.get("verdicts", {}):
+                r["open_check"] = extra["verdicts"][sid]
+            ratio = extra.get("vol_ratios", {}).get(sid)
+            if ratio is not None:
+                r["open_vol_ratio"] = round(ratio, 3)
+            for k in ("taiex_open_pct", "night_pct"):
+                if extra.get(k) is not None:
+                    r[k] = round(extra[k], 2)
+        else:
+            if _f(r.get("open_px")) is None:
+                r["open_px"] = q.open
+            if q.price is not None:
+                r["px_0930"] = q.price
+                r["fade_0930"] = bool(q.price < (_f(r.get("open_px")) or q.open))
+        n += 1
+    return n
