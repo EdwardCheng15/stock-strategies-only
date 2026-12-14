@@ -91,7 +91,8 @@ def test_blocked_signals_tracked_separately_with_alpha(monkeypatch):
         {"action": "WATCH", "date": day0, "stock_id": "2454", "name": "聯發科", "entry_price": 100},
     ]
     recs = perf.update_performance([], signals)
-    assert {r["stock_id"]: r["kind"] for r in recs} == {"2317": "BUY", "2330": "BLOCKED"}
+    assert {r["stock_id"]: r["kind"] for r in recs if r["kind"] != "WATCH"} == {"2317": "BUY", "2330": "BLOCKED"}
+    assert {r["stock_id"] for r in recs if r["kind"] == "WATCH"} == {"2454"}  # 未被擋下的 WATCH 進影子追蹤
     buy = next(r for r in recs if r["stock_id"] == "2317")
     assert buy["block_reason"].startswith("水位已滿")
     assert buy["rules"] == "均線多頭、KD黃金交叉" and buy["bt_winrate"] == 0.6

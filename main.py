@@ -173,6 +173,10 @@ def main():
         if base.get("count"):
             print(f"  → 月線基準 已出場 {base['count']} 筆，平均 {base['avg_ret']:+.2f}%，勝率 {base['winrate']}%")
         print(f"  → 月線基準 追蹤中 {base.get('tracking', 0)} 筆")
+        watch = stats.get("watch") or {}
+        if watch.get("count"):
+            print(f"  → WATCH 前 6 已出場 {watch['count']} 筆，平均 {watch['avg_ret']:+.2f}%，勝率 {watch['winrate']}%")
+        print(f"  → WATCH 前 6 追蹤中 {watch.get('tracking', 0)} 筆")
     except Exception as e:
         print(f"⚠️ Performance 追蹤失敗: {e}", file=sys.stderr)
         stats = None
@@ -305,6 +309,14 @@ def _format_perf_message(stats: dict) -> str:
         alpha = f"｜相對 0050 {base['avg_alpha']:+.2f}" if base.get("avg_alpha") is not None else ""
         lines.append(f"  已出場 {base['count']} 筆｜平均 {base['avg_ret']:+.2f}%｜勝率 {base['winrate']}%{alpha}")
         lines.append(f"  系統 BUY − 基準 = {diff:+.2f} 個百分點（{verdict}；兩邊都 30 筆以上才有意義）")
+    watch = stats.get("watch") or {}
+    if watch.get("count"):
+        diff = stats["avg_ret"] - watch["avg_ret"]
+        verdict = "BUY 條件有加分" if diff > 0 else "BUY 條件沒有挑到更好的股票"
+        lines.append("👀 *WATCH 前 6 名*（同規則追蹤，檢驗 BUY 的篩選條件）：")
+        alpha = f"｜相對 0050 {watch['avg_alpha']:+.2f}" if watch.get("avg_alpha") is not None else ""
+        lines.append(f"  已出場 {watch['count']} 筆｜平均 {watch['avg_ret']:+.2f}%｜勝率 {watch['winrate']}%{alpha}")
+        lines.append(f"  系統 BUY − WATCH = {diff:+.2f} 個百分點（{verdict}；兩邊都 30 筆以上才有意義）")
     lines += [
         f"_規則：隔天開盤進場、ATR 停損、{exit_rule_text().replace('出場：', '')}_",
         "_完整紀錄見 Google Sheet『Performance』分頁_",

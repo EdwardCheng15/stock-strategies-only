@@ -14,6 +14,8 @@
 - alpha_t5 / alpha_t20 / alpha_exit：同期間個股報酬減去 0050 報酬（百分點），看選股有沒有贏過大盤 ETF。
 - 月線基準（kind=BASELINE）：觀察名單中「今天剛站上上揚月線」的股票，不管評分一律記一筆，
   用同樣規則追蹤。系統 BUY 要長期贏過它，評分才算有用。同一檔還在追蹤中就不重複記。
+- WATCH 影子（kind=WATCH）：每天 WATCH（不含被濾網擋下的）分數前 6 名，用同樣規則追蹤，
+  檢驗「從 WATCH 升級成 BUY」的條件有沒有挑到更好的股票。同一檔還在追蹤中就不重複記。
 """
 
 from datetime import datetime
@@ -31,6 +33,8 @@ BENCHMARK = "0050"
 BUY = "BUY"
 BLOCKED = "BLOCKED"
 BASELINE = "BASELINE"
+WATCH = "WATCH"
+WATCH_TOP_N = 6  # 與盤前清單「觀察 前 6 名」一致
 DONE = "完成"
 SKIPPED = "放棄（跳空）"
 TRACKING = "追蹤中"
@@ -76,7 +80,7 @@ def _simulate_exit(px: pd.DataFrame, entry_iloc: int, entry: float, stop: float,
 def kind_of(r: dict) -> str:
     """舊紀錄沒有 kind 欄位，一律視為 BUY。"""
     k = str(r.get("kind", "")).strip().upper()
-    return k if k in (BLOCKED, BASELINE) else BUY
+    return k if k in (BLOCKED, BASELINE, WATCH) else BUY
 
 
 def _bench_frame():
@@ -213,6 +217,8 @@ def update_performance(existing: list[dict], today_signals: list[dict]) -> list[
     keys = {(str(r.get("signal_date", "")), str(r.get("stock_id", "")), kind_of(r)) for r in records}
     baseline_open = {str(r.get("stock_id", "")) for r in records
                      if kind_of(r) == BASELINE and str(r.get("status", "")).strip() == TRACKING}
+    watch_open = {str(r.get("stock_id", "")) for r in records
+                  if kind_of(r) == WATCH and str(r.get("status", "")).strip() == TRACKING}
 
     def _add(s: dict, kind: str, reason: str) -> None:
         sig_date, sid = str(s.get("date", today)), str(s.get("stock_id", ""))
@@ -246,6 +252,14 @@ def update_performance(existing: list[dict], today_signals: list[dict]) -> list[
         if isinstance(trend, dict) and trend.get("ma20_entry") and sid not in baseline_open:
             _add(s, BASELINE, "")
             baseline_open.add(sid)
+
+    watch = [s for s in today_signals if s.get("action") == "WATCH" and not s.get("blocked_by")]
+    watch.sort(key=lambda s: _parse_float(s.get("signal_score")) or 0.0, reverse=True)
+    for s in watch[:WATCH_TOP_N]:
+        sid = str(s.get("stock_id", ""))
+        if sid not in watch_open:
+            _add(s, WATCH, "")
+            watch_open.add(sid)
     return records
 
 
@@ -284,7 +298,12 @@ def blocked_summary(records: list[dict]) -> dict:
 
 def baseline_summary(records: list[dict]) -> dict:
     """月線基準影子訊號的成績，用來跟系統 BUY 比較。"""
-    base = [r for r in records if kind_of(r) == BASELINE]
+    return shadow_summary(records, BASELINE)
+
+
+def shadow_summary(records: list[dict], kind: str) -> dict:
+    """影子訊號（月線基準、WATCH）的成績：已出場筆數、平均報酬、勝率、相對 0050、追蹤中。"""
+    base = [r for r in records if kind_of(r) == kind]
     done = [r for r in base
             if str(r.get("status", "")).strip() == DONE and _parse_float(r.get("ret_net")) is not None]
     rets = [_parse_float(r.get("ret_net")) for r in done]
@@ -316,6 +335,7 @@ def summary(records: list[dict]) -> dict:
     """統計已出場的 BUY 訊號（不含開盤跳空放棄的、不含被濾網擋下的、不含月線基準）。"""
     blocked = blocked_summary(records)
     baseline = baseline_summary(records)
+    watch = shadow_summary(records, WATCH)
     gap_skipped = gap_skipped_summary(records)
     records = [r for r in records if kind_of(r) == BUY]
     done = [r for r in records
@@ -327,7 +347,7 @@ def summary(records: list[dict]) -> dict:
     alphas = [a for a in alphas if a is not None]
     if not rets:
         return {"count": 0, "skipped": skipped, "tracking": tracking, "blocked": blocked, "baseline": baseline,
-                "gap_skipped": gap_skipped}
+                "gap_skipped": gap_skipped, "watch": watch}
     wins = [x for x in rets if x > 0]
     losses = [-x for x in rets if x <= 0]
     reasons: dict[str, int] = {}
@@ -347,4 +367,5 @@ def summary(records: list[dict]) -> dict:
         "blocked": blocked,
         "baseline": baseline,
         "gap_skipped": gap_skipped,
+        "watch": watch,
     }

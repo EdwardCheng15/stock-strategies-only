@@ -48,7 +48,7 @@ def test_baseline_recorded_alongside_buy_and_blocked():
         _sig("2603", True, blocked_by="5日漲幅過大"),
     ]
     recs = perf.update_performance([], signals)
-    kinds = sorted((r["stock_id"], r["kind"]) for r in recs)
+    kinds = sorted((r["stock_id"], r["kind"]) for r in recs if r["kind"] != "WATCH")
     assert kinds == [("2317", "BASELINE"), ("2317", "BUY"),
                      ("2330", "BASELINE"),
                      ("2603", "BASELINE"), ("2603", "BLOCKED")]
@@ -58,14 +58,14 @@ def test_baseline_not_reopened_while_tracking():
     existing = [{"signal_date": "2026-12-01", "stock_id": "2330", "kind": "BASELINE",
                  "status": perf.TRACKING}]
     recs = perf.update_performance(existing, [_sig("2330", True)])
-    assert sum(1 for r in recs if r["stock_id"] == "2330") == 1
+    assert sum(1 for r in recs if r["stock_id"] == "2330" and r["kind"] == "BASELINE") == 1
 
 
 def test_baseline_reopens_after_previous_exit():
     existing = [{"signal_date": "2026-11-01", "stock_id": "2330", "kind": "BASELINE",
                  "status": perf.DONE, "ret_net": 3.0, "t20_ret": 2.0}]
     recs = perf.update_performance(existing, [_sig("2330", True)])
-    assert sum(1 for r in recs if r["stock_id"] == "2330") == 2
+    assert sum(1 for r in recs if r["stock_id"] == "2330" and r["kind"] == "BASELINE") == 2
 
 
 # ---------- 統計 ----------
