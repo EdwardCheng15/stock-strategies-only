@@ -2,7 +2,7 @@
 Description=Stock open check 09:30 (Mon-Fri, Asia/Taipei)
 
 [Timer]
-OnCalendar=Mon..Fri 09:30
+OnCalendar=Mon..Fri 09:30 Asia/Taipei
 Persistent=false
 Unit=open-check@0930.service
 

@@ -4,10 +4,9 @@
 set -euo pipefail
 cd "$HOME/stock-strategies-only"
 
-echo "== 1/5 系統更新、時區 Asia/Taipei =="
+echo "== 1/5 系統更新（不改系統時區：排程自帶 Asia/Taipei，同主機的 OKX 機器人不受影響）=="
 sudo apt-get update -y
 sudo apt-get install -y curl ca-certificates
-sudo timedatectl set-timezone Asia/Taipei
 sudo timedatectl set-ntp true || true
 
 echo "== 2/5 小記憶體主機加 1GB swap（已有就略過）=="
