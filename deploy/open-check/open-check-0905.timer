@@ -1,0 +1,10 @@
+[Unit]
+Description=Stock open check 09:05 (Mon-Fri, Asia/Taipei)
+
+[Timer]
+OnCalendar=Mon..Fri 09:05
+Persistent=false
+Unit=open-check@0905.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Stock open check (phase %i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/stock-strategies-only
+ExecStart=/home/ubuntu/.local/bin/uv run --no-dev python open_check.py --phase %i
+TimeoutStartSec=600
