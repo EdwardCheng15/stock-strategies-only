@@ -38,6 +38,6 @@ ssh -i ~/.ssh/oracle_stock ubuntu@<主機IP> 'bash ~/stock-strategies-only/deplo
 
 ## 日常
 - 更新程式：再跑一次 push.sh。
-- 看紀錄：`ssh -i ~/.ssh/oracle_stock ubuntu@<主機IP> "journalctl -u 'open-check@*' -n 50"`
+- 看紀錄：`ssh -i ~/.ssh/oracle_stock ubuntu@<主機IP> "journalctl -u open-check@0905 -u open-check@0930 -n 50 --no-pager"`
 - 手動試跑（不推播）：`... 'cd ~/stock-strategies-only && ~/.local/bin/uv run python open_check.py --phase 0905 --dry-run'`
 - 暫停：`sudo systemctl disable --now open-check-0905.timer open-check-0930.timer`

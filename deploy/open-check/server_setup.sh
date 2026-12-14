@@ -34,4 +34,4 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now open-check-0905.timer open-check-0930.timer
 systemctl list-timers 'open-check-*' --no-pager
 echo
-echo "完成。週一至週五 09:05、09:30 會自動執行。看紀錄：journalctl -u 'open-check@*' -n 50"
+echo "完成。週一至週五 09:05、09:30 會自動執行。看紀錄：journalctl -u open-check@0905 -u open-check@0930 -n 50 --no-pager"
