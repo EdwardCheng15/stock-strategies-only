@@ -23,7 +23,8 @@ def buy_list(perf: list[dict], signals: list[dict], batch_day: str) -> tuple[lis
     sig = {str(s.get("stock_id")): s for s in signals if str(s.get("date")) == batch_day}
     rows = [r for r in perf if str(r.get("signal_date")) == batch_day and str(r.get("kind", "BUY")).upper() == "BUY"]
     marked = [r for r in rows if str(r.get("premarket", "")).strip()]
-    fallback = not marked
+    has_buy = any(s.get("action") == "BUY" for s in sig.values())
+    fallback = not marked and has_buy  # 當批根本沒有 BUY 時不算「盤前沒跑」
     if fallback:
         picks = [s for s in sig.values() if s.get("action") == "BUY"]
         ids = [str(s.get("stock_id")) for s in picks]

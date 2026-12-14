@@ -175,3 +175,11 @@ def test_headers_extended():
     from stock_strategies.sheet import PERFORMANCE_HEADERS
     for col in ("open_px", "open_check", "open_vol_ratio", "px_0930", "fade_0930", "taiex_open_pct", "night_pct"):
         assert col in PERFORMANCE_HEADERS
+
+
+def test_buy_list_no_buy_signals_is_not_fallback():
+    """當批沒有任何 BUY → 不該說「盤前確認沒有執行」。"""
+    sig = [s for s in _signals() if s["action"] != "BUY"]
+    perf = [r for r in _perf() if r["kind"] != "BUY"]
+    buys, fallback = oc.buy_list(perf, sig, DAY)
+    assert buys == [] and fallback is False
