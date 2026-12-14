@@ -1,4 +1,10 @@
-# 開盤檢查部署到 Oracle Cloud（第二台免費主機）
+# 股票排程部署到 Oracle Cloud
+
+這台主機跑四個排程（週一至週五，台灣時間）：07:35 盤前 `premarket.py`、09:05／09:30 開盤檢查 `open_check.py`、18:15 盤後 `main.py`。原本的 GitHub Actions 排程已關閉，只保留手動「Run workflow」當備援（兩邊同時跑會重複推播）。
+三個股票工作都限制記憶體（MemoryMax 600M／450M）並降低優先序，避免影響同主機的 OKX 機器人。
+看紀錄：`journalctl -u stock-premarket -u stock-daily -u open-check@0905 -u open-check@0930 -n 80 --no-pager`
+
+## 舊版說明（開盤檢查）
 
 目前部署在 OKX 機器人那台（129.225.211.179，金鑰 `~/.ssh/oracle_okx`）的獨立資料夾 `~/stock-strategies-only`；
 2026-12-14 建第二台免費主機時大阪 E2.1.Micro 容量不足。開盤檢查每天只跑兩次、各約一兩分鐘，不會干擾機器人。

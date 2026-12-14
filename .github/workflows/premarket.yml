@@ -1,10 +1,8 @@
 name: Premarket Night Session
 
 on:
-  schedule:
-    # 兩段式第二段：台灣時間週一至週五 07:35（UTC 前一天 23:35），夜盤 05:00 與美股收盤後
-    # GitHub 排程常延遲 15–30 分鐘，實際約 07:50–08:10 送達
-    - cron: '35 23 * * 0-4'
+  # 排程已搬到 Oracle 主機（systemd timer，見 deploy/open-check/）；這裡只保留手動執行當備援
+  # 原排程：cron '35 23 * * 0-4'
   workflow_dispatch:  # 允許手動觸發測試
 
 jobs:
