@@ -6,11 +6,13 @@ HOST="${1:?用法：bash deploy/open-check/push.sh <主機IP> [私鑰路徑]}"
 KEY="${2:-$HOME/.ssh/oracle_stock}"
 cd "$(dirname "$0")/../.."
 [ -f .env ] || { echo "找不到 .env（請放在 repo 根目錄）"; exit 1; }
+chmod 600 .env  # 上傳前先收緊權限（rsync -a 會沿用本機權限）
 
 echo "== 上傳到 ubuntu@$HOST =="
 rsync -az --delete -e "ssh -i $KEY -o StrictHostKeyChecking=accept-new" \
   --exclude '.venv/' --exclude '.pytest_cache/' --exclude '__pycache__/' --exclude '.cache/' \
   --exclude '.superpowers/' --exclude 'positions.json' --exclude '.git/' \
+  --exclude 'web/' --exclude '.github/' --exclude '.DS_Store' \
   ./ "ubuntu@$HOST:~/stock-strategies-only/"
 ssh -i "$KEY" "ubuntu@$HOST" 'chmod 600 ~/stock-strategies-only/.env'
 echo "完成。第一次部署請接著執行："

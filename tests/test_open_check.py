@@ -183,3 +183,20 @@ def test_buy_list_no_buy_signals_is_not_fallback():
     perf = [r for r in _perf() if r["kind"] != "BUY"]
     buys, fallback = oc.buy_list(perf, sig, DAY)
     assert buys == [] and fallback is False
+
+
+def test_mark_perf_0905_keeps_existing_open_px():
+    perf = [{"signal_date": DAY, "stock_id": "3163", "kind": "BUY", "open_px": 430.0, "open_check": "可進場"}]
+    oc.mark_perf(perf, DAY, "0905", {"3163": q("3163", open_=436.0, last=436.0)}, {"verdicts": {"3163": "跳空放棄"}})
+    assert perf[0]["open_px"] == 430.0 and perf[0]["open_check"] == "可進場"
+
+
+def test_format_0905_shows_allocation_flag():
+    ctx = _ctx()
+    ctx["buys"][1]["alloc_note"] = "同產業上限，不建議加倉"
+    assert "同產業上限" in oc.format_0905(ctx)
+
+
+def test_format_0905_stale_warning():
+    ctx = dict(_ctx(), stale_note="⚠️ 最新候選是 2026-12-03（已隔 5 個交易日）")
+    assert "已隔 5 個交易日" in oc.format_0905(ctx)

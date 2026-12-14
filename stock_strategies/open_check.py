@@ -142,6 +142,8 @@ def format_0905(ctx: dict) -> str:
         lines.append(f"⚠️ {ctx['night_note']}")
     if ctx.get("exposure_note"):
         lines.append(ctx["exposure_note"])
+    if ctx.get("stale_note"):
+        lines.append(ctx["stale_note"])
     if ctx.get("fallback"):
         lines.append("⚠️ 今天盤前確認沒有執行，以下為盤後候選的 BUY")
     lines.append("")
@@ -157,6 +159,8 @@ def format_0905(ctx: dict) -> str:
             detail += f"｜停損 {b['stop_price']}"
         if b.get("vol_ratio") is not None:
             detail += f"｜量 {b['vol_ratio']:.0%} 均量"
+        if b.get("alloc_note"):
+            detail += f"｜{b['alloc_note']}"
         lines.append(f"{icon} {b['stock_id']} {md_safe(b['name'])} {b['verdict']}：{detail}")
     if ctx.get("holdings"):
         lines += ["", "*持股*"]
@@ -196,6 +200,8 @@ def mark_perf(perf: list[dict], batch_day: str, phase: str, quotes: dict[str, Qu
         if q is None or q.open is None:
             continue
         if phase == "0905":
+            if _f(r.get("open_px")) is not None:
+                continue  # 已記錄過（例如重跑或過期清單），不覆蓋
             r["open_px"] = q.open
             sid = str(r.get("stock_id"))
             if str(r.get("kind", "BUY")).upper() == "BUY" and sid in extra.get("verdicts", {}):

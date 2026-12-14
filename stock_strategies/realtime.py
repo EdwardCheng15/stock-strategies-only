@@ -22,9 +22,14 @@ def _num(v) -> float | None:
 
 
 def _first(v) -> float | None:
+    """五檔第一個有效價（略過市價單的 0.0000）。"""
     if not v or v == "-":
         return None
-    return _num(str(v).split("_")[0])
+    for x in str(v).split("_"):
+        f = _num(x)
+        if f is not None:
+            return f
+    return None
 
 
 @dataclass
@@ -55,7 +60,9 @@ def parse_quotes(payload: dict) -> dict[str, Quote]:
             continue
         out[sid] = Quote(
             stock_id=sid, name=str(m.get("n", "")), date=str(m.get("d", "")),
-            open=_num(m.get("o")), last=_num(m.get("z")), prev_close=_num(m.get("y")),
+            # z='-' 代表這一刻沒有成交；改用 trade.z（最後一筆成交），不要用買價冒充成交價
+            open=_num(m.get("o")), last=_num(m.get("z")) or _num((m.get("trade") or {}).get("z")),
+            prev_close=_num(m.get("y")),
             limit_up=_num(m.get("u")), limit_down=_num(m.get("w")), volume_lots=_num(m.get("v")),
             best_ask=_first(m.get("a")), best_bid=_first(m.get("b")),
         )

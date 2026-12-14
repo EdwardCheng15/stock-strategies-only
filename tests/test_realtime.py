@@ -13,8 +13,8 @@ def _payload():
 def test_parse_fixture():
     q = realtime.parse_quotes(_payload())
     tsmc = q["2330"]
-    assert tsmc.open == 2045.0 and tsmc.last is None
-    assert tsmc.price == 2040.0  # 當下無成交 → 最佳買價
+    assert tsmc.open == 2045.0 and tsmc.last == 2045.0  # z='-' 時用 trade.z（最後一筆成交）
+    assert tsmc.price == 2045.0
     assert tsmc.prev_close == 2010.0 and tsmc.limit_up == 2210.0
     assert tsmc.volume_lots == 16410 and tsmc.date == "20261214"
     assert q["8069"].last == 137.5 and q["8069"].price == 137.5
@@ -48,3 +48,10 @@ def test_fetch_batches_tse_and_otc():
     chans = [c for call in calls for c in call.split("|")]
     assert len(calls) >= 2 and all(len(c.split("|")) <= 50 for c in calls)
     assert "tse_t00.tw" in chans and "tse_1000.tw" in chans and "otc_1000.tw" in chans
+
+
+def test_first_level_skips_market_order_zero():
+    p = {"msgArray": [{"c": "1111", "d": "20261214", "o": "100", "z": "-", "y": "99",
+                       "a": "0.0000_101.0000_", "b": "0.0000_99.5000_"}]}
+    q = realtime.parse_quotes(p)["1111"]
+    assert q.best_ask == 101.0 and q.best_bid == 99.5

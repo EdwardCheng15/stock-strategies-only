@@ -74,3 +74,43 @@ def test_0930_quiet_sends_nothing(app, monkeypatch):
     assert app.main(["--phase", "0930"]) == 0
     assert app._sent == []
     assert app._writes and app._writes[0][0]["px_0930"] == 440.0
+
+
+def test_t00_missing_is_failure_not_holiday(app, monkeypatch):
+    monkeypatch.setattr(app, "fetch_quotes", lambda ids: {})
+    assert app.main(["--phase", "0905"]) == 0
+    assert len(app._sent) == 1 and "開盤資料取得失敗" in app._sent[0]
+
+
+def test_stale_batch_warns_and_does_not_write(app, monkeypatch):
+    monkeypatch.setattr(app, "today_str", lambda: "20261217")
+    quotes = _quotes(date="20261217")
+    monkeypatch.setattr(app, "fetch_quotes", lambda ids: quotes)
+    assert app.main(["--phase", "0905"]) == 0
+    assert "已隔" in app._sent[0] and app._writes == []
+
+
+def test_quotes_cover_all_batch_rows(app, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(app, "read_performance", lambda: [
+        {"signal_date": DAY, "stock_id": "3163", "kind": "BUY", "premarket": "確認", "gap_cap": 433.15},
+        {"signal_date": DAY, "stock_id": "2603", "kind": "BLOCKED"},
+        {"signal_date": DAY, "stock_id": "1101", "kind": "BASELINE"}])
+    def fq(ids):
+        seen["ids"] = set(ids)
+        return _quotes()
+    monkeypatch.setattr(app, "fetch_quotes", fq)
+    app.main(["--phase", "0905"])
+    assert {"2603", "1101"} <= seen["ids"]
+
+
+def test_industry_capped_buy_is_flagged(app, monkeypatch):
+    monkeypatch.setattr(app, "fetch_quotes", lambda ids: dict(_quotes(), **{"3163": q("3163", 420.0, 420.0, 418.5, "20261210")}))
+    def alloc(buys):
+        for b in buys:
+            b["industry_capped"] = True
+            b["allocated_size_pct"] = 0.0
+        return ""
+    monkeypatch.setattr(app, "allocate_note", alloc)
+    app.main(["--phase", "0905"])
+    assert "同產業上限" in app._sent[0]

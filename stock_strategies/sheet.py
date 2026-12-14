@@ -204,22 +204,17 @@ def read_performance() -> list[dict]:
 
 
 def write_performance(records: list[dict]):
-    """整張 Performance 分頁清空重寫（紀錄數不多，效率 OK）"""
+    """整張 Performance 分頁一次覆寫：先確保格子夠大 → 單一 update 寫入表頭＋全部紀錄 → 再裁掉多餘的列。
+
+    不先 clear：若寫入中途失敗，舊資料仍在，不會只剩表頭（之後盤後讀到空表會把歷史整個洗掉）。"""
     sh = get_gsheet()
+    values = [PERFORMANCE_HEADERS] + [[r.get(h, "") for h in PERFORMANCE_HEADERS] for r in records]
+    n_rows, n_cols = len(values), len(PERFORMANCE_HEADERS)
     try:
         ws = sh.worksheet("Performance")
-        ws.clear()
-        if ws.col_count < len(PERFORMANCE_HEADERS):
-            ws.add_cols(len(PERFORMANCE_HEADERS) - ws.col_count)
     except gspread.WorksheetNotFound:
-        rows_alloc = max(2000, len(records) + 100)
-        ws = sh.add_worksheet(
-            title="Performance", rows=rows_alloc, cols=len(PERFORMANCE_HEADERS)
-        )
-
-    ws.append_row(PERFORMANCE_HEADERS)
-    if not records:
-        return
-
-    rows = [[r.get(h, "") for h in PERFORMANCE_HEADERS] for r in records]
-    ws.append_rows(rows)
+        ws = sh.add_worksheet(title="Performance", rows=max(2000, n_rows + 100), cols=n_cols)
+    if ws.row_count < n_rows or ws.col_count < n_cols:
+        ws.resize(rows=max(ws.row_count, n_rows), cols=max(ws.col_count, n_cols))
+    ws.update(values, "A1")
+    ws.resize(rows=n_rows, cols=max(ws.col_count, n_cols))  # 裁掉舊的多餘列

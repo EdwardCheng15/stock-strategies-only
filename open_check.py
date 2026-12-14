@@ -19,7 +19,7 @@ from stock_strategies import open_check as oc
 from stock_strategies.night_session import get_night_session
 from stock_strategies.notify import send_telegram
 from stock_strategies.portfolio_guard import load_positions
-from stock_strategies.premarket_confirm import latest_batch
+from stock_strategies.premarket_confirm import latest_batch, staleness_note
 from stock_strategies.realtime import fetch_quotes
 from stock_strategies.sheet import read_latest_signals, read_performance, write_performance
 
@@ -79,17 +79,25 @@ def main(argv: list[str]) -> int:
         positions = load_positions()
         buys, fallback = oc.buy_list(perf, batch, batch_day)
         watch = oc.watch_list(batch, batch_day)
-        ids = [b["stock_id"] for b in buys] + [w["stock_id"] for w in watch] + [str(p.get("stock_id")) for p in positions]
+        # 當批所有 Performance 紀錄（BUY／BLOCKED／BASELINE）都要開盤價，才能比較各組
+        batch_ids = [str(r.get("stock_id")) for r in perf if str(r.get("signal_date")) == batch_day]
+        ids = ([b["stock_id"] for b in buys] + [w["stock_id"] for w in watch] + batch_ids
+               + [str(p.get("stock_id")) for p in positions])
         quotes = fetch_quotes(ids)
     except Exception as e:  # noqa: BLE001
         _out(FAIL_MSG.format(err=type(e).__name__), a.dry_run)
         return 0
 
     t00 = quotes.get("t00")
-    if t00 is None or t00.date != today_str():
+    if t00 is None:  # 假日時 MIS 仍會回傳加權（日期是前一交易日）；完全沒有 = 抓取失敗
+        _out(FAIL_MSG.format(err="報價為空"), a.dry_run)
+        return 0
+    if t00.date != today_str():
         print("今天不是交易日（或報價尚未更新），略過")
         return 0
 
+    today = datetime.strptime(today_str(), "%Y%m%d").date()
+    stale = staleness_note(batch_day, today=today)
     stats = price_stats([b["stock_id"] for b in buys] + [w["stock_id"] for w in watch])
     if a.phase == "0905":
         night = get_night_session()
@@ -106,9 +114,14 @@ def main(argv: list[str]) -> int:
         ctx = {"date": datetime.now(ZoneInfo("Asia/Taipei")).strftime("%Y-%m-%d"),
                "taiex_open_pct": taiex_pct, "night_pct": night_pct,
                "night_note": oc.night_mismatch(night_pct, taiex_pct), "fallback": fallback,
-               "exposure_note": allocate_note(ready) if ready else "",
+               "exposure_note": allocate_note(ready) if ready else "", "stale_note": stale,
                "buys": buys, "holdings": oc.holding_alerts(positions, quotes, _be_pct()),
                "watch": [dict(w, open_pct=_pct(quotes.get(w["stock_id"]))) for w in watch]}
+        for b in ready:
+            if b.get("industry_capped"):
+                b["alloc_note"] = "同產業上限，不建議加倉"
+            elif b.get("allocated_size_pct") == 0:
+                b["alloc_note"] = "額度已滿，不建議加倉"
         _out(oc.format_0905(ctx), a.dry_run)
         extra = {"verdicts": verdicts, "vol_ratios": ratios, "taiex_open_pct": taiex_pct, "night_pct": night_pct}
     else:
@@ -118,8 +131,11 @@ def main(argv: list[str]) -> int:
         _out(oc.format_0930(ctx), a.dry_run)
         extra = {}
 
-    if not a.dry_run:
+    if stale:
+        print(f"清單過期，不寫 Performance：{stale}")
+    elif not a.dry_run:
         try:
+            perf = read_performance()  # 寫入前重讀，避免蓋掉其他排程剛寫的資料
             if oc.mark_perf(perf, batch_day, a.phase, quotes, extra):
                 write_performance(perf)
         except Exception as e:  # noqa: BLE001
