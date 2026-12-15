@@ -47,3 +47,10 @@ ssh -i ~/.ssh/oracle_stock ubuntu@<主機IP> 'bash ~/stock-strategies-only/deplo
 - 看紀錄：`ssh -i ~/.ssh/oracle_stock ubuntu@<主機IP> "journalctl -u open-check@0905 -u open-check@0930 -n 50 --no-pager"`
 - 手動試跑（不推播）：`... 'cd ~/stock-strategies-only && ~/.local/bin/uv run python open_check.py --phase 0905 --dry-run'`
 - 暫停：`sudo systemctl disable --now open-check-0905.timer open-check-0930.timer`
+
+## Telegram bot（/buy /sold /audit、截圖辨識）
+2026-12-15 起跑在這台主機（`stock-bot.service`，常駐、自動重啟）。**同一時間只能有一個 bot 在輪詢**，所以 Mac 上的 launchd 版本已停用。
+- 狀態：`ssh -i ~/.ssh/oracle_okx ubuntu@129.225.211.179 "systemctl status stock-bot --no-pager | head -8"`
+- 紀錄：`ssh -i ~/.ssh/oracle_okx ubuntu@129.225.211.179 "journalctl -u stock-bot -n 40 --no-pager"`
+- 更新程式後重啟：`... "sudo systemctl restart stock-bot"`
+- 退回 Mac：先 `sudo systemctl disable --now stock-bot`，再在 Mac 執行 `launchctl enable gui/$(id -u)/com.edward.stockbot && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.edward.stockbot.plist`

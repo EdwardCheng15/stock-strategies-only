@@ -28,11 +28,12 @@ chmod 600 .env
 "$UV" run --no-dev python open_check.py --phase 0905 --dry-run
 
 echo "== 5/5 啟用排程 =="
-sudo cp deploy/open-check/open-check@.service deploy/open-check/stock-daily.service deploy/open-check/stock-premarket.service /etc/systemd/system/
+sudo cp deploy/open-check/open-check@.service deploy/open-check/stock-daily.service deploy/open-check/stock-premarket.service deploy/open-check/stock-bot.service /etc/systemd/system/
 sudo cp deploy/open-check/open-check-0905.timer deploy/open-check/open-check-0930.timer \
         deploy/open-check/stock-daily.timer deploy/open-check/stock-premarket.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now open-check-0905.timer open-check-0930.timer stock-daily.timer stock-premarket.timer
+# stock-bot 只安裝、不自動啟動：同一時間只能有一個 bot 在輪詢（Mac 的要先停），啟動見 ORACLE.md
 systemctl list-timers 'open-check-*' 'stock-*' --no-pager
 echo
 echo "完成。週一至週五 07:35 盤前、09:05／09:30 開盤檢查、18:15 盤後會自動執行。看紀錄：journalctl -u open-check@0905 -u open-check@0930 -n 50 --no-pager"

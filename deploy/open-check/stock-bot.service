@@ -1,0 +1,19 @@
+[Unit]
+Description=Stock Telegram bot (/buy /sold /audit, screenshot OCR) - long polling
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/stock-strategies-only
+ExecStart=/home/ubuntu/.local/bin/uv run --no-dev python -u telegram_bot.py
+Restart=always
+RestartSec=5
+# 與 OKX 機器人同一台：限制記憶體、降低優先序
+MemoryHigh=150M
+MemoryMax=250M
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
