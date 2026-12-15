@@ -58,6 +58,8 @@ def staleness_note(batch_day: str, today: date | None = None) -> str:
         d = datetime.strptime(batch_day[:10], "%Y-%m-%d").date()
     except ValueError:
         return ""
+    # 盤後若延遲到週末才跑完（例如 GitHub 排程延遲），資料其實是週五收盤 → 從週五起算
+    d = np.busday_offset(d, 0, roll="backward").astype(object)
     gap = int(np.busday_count(d, today))  # d 到 today 之間（含 d、不含 today）的工作日數
     if gap > 1:
         return f"⚠️ 最新候選是 {batch_day}（已隔 {gap} 個交易日），昨日盤後可能沒有執行，請確認"
