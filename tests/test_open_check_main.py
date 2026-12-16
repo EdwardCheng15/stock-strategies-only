@@ -114,3 +114,20 @@ def test_industry_capped_buy_is_flagged(app, monkeypatch):
     monkeypatch.setattr(app, "allocate_note", alloc)
     app.main(["--phase", "0905"])
     assert "同產業上限" in app._sent[0]
+
+
+def test_failure_message_names_the_stage(app, monkeypatch, capsys):
+    def boom(ids):
+        raise TimeoutError("x")
+    monkeypatch.setattr(app, "fetch_quotes", boom)
+    assert app.main(["--phase", "0905"]) == 0
+    assert "即時報價" in app._sent[0]
+    assert "TimeoutError" in capsys.readouterr().err  # 完整 traceback 進 journal
+
+
+def test_failure_message_names_sheets_stage(app, monkeypatch):
+    def boom(limit=300):
+        raise ConnectionError("x")
+    monkeypatch.setattr(app, "read_latest_signals", boom)
+    assert app.main(["--phase", "0905"]) == 0
+    assert "Google Sheets" in app._sent[0]

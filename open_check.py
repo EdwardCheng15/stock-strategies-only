@@ -6,6 +6,7 @@
 """
 import argparse
 import sys
+import traceback
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -73,6 +74,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
 
+    stage = "讀取 Google Sheets"
     try:
         batch_day, batch = latest_batch(read_latest_signals(limit=300))
         perf = read_performance()
@@ -83,9 +85,11 @@ def main(argv: list[str]) -> int:
         batch_ids = [str(r.get("stock_id")) for r in perf if str(r.get("signal_date")) == batch_day]
         ids = ([b["stock_id"] for b in buys] + [w["stock_id"] for w in watch] + batch_ids
                + [str(p.get("stock_id")) for p in positions])
+        stage = "抓取即時報價"
         quotes = fetch_quotes(ids)
     except Exception as e:  # noqa: BLE001
-        _out(FAIL_MSG.format(err=type(e).__name__), a.dry_run)
+        traceback.print_exc()  # 完整錯誤留在 journalctl
+        _out(FAIL_MSG.format(err=f"{stage}：{type(e).__name__}"), a.dry_run)
         return 0
 
     t00 = quotes.get("t00")

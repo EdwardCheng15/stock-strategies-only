@@ -55,3 +55,35 @@ def test_first_level_skips_market_order_zero():
                        "a": "0.0000_101.0000_", "b": "0.0000_99.5000_"}]}
     q = realtime.parse_quotes(p)["1111"]
     assert q.best_ask == 101.0 and q.best_bid == 99.5
+
+
+class _Resp:
+    def json(self):
+        return {"msgArray": [{"c": "t00", "d": "20261216", "o": "1", "y": "1"}]}
+
+    def raise_for_status(self):
+        pass
+
+
+def test_fetch_retries_after_timeouts():
+    calls, sleeps = [], []
+
+    def flaky(url, params=None, headers=None, timeout=None):
+        calls.append(timeout)
+        if len(calls) < 3:
+            raise realtime.requests.exceptions.ReadTimeout("slow")
+        return _Resp()
+
+    q = realtime.fetch_quotes(["2330"], get=flaky, sleep=sleeps.append)
+    assert "t00" in q and len(calls) == 3 and calls[0] >= 15 and len(sleeps) == 2
+
+
+def test_fetch_raises_after_all_retries():
+    def dead(url, params=None, headers=None, timeout=None):
+        raise realtime.requests.exceptions.ReadTimeout("slow")
+
+    try:
+        realtime.fetch_quotes(["2330"], get=dead, sleep=lambda s: None)
+    except realtime.requests.exceptions.ReadTimeout:
+        return
+    raise AssertionError("should raise after retries")

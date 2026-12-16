@@ -5,12 +5,16 @@ a / b 五檔賣價 / 買價（'_' 分隔）、d 日期 YYYYMMDD。
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 
 import requests
 
 MIS_URL = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp"
 BATCH = 50
+TIMEOUT = 15
+TRIES = 3
+RETRY_WAIT = 3  # 秒；開盤瞬間 MIS 常回應慢，等一下再試
 
 
 def _num(v) -> float | None:
@@ -69,13 +73,26 @@ def parse_quotes(payload: dict) -> dict[str, Quote]:
     return out
 
 
-def fetch_quotes(ids: list[str], get=requests.get) -> dict[str, Quote]:
-    """每檔同時查 tse_ 與 otc_（以有回傳者為準），另加加權指數 t00；每請求 ≤ 50 個代碼。"""
+def _get_json(get, chans: list[str], sleep) -> dict:
+    """單一批次：最多試 TRIES 次（開盤時 MIS 偶爾逾時或回 5xx）。全部失敗就拋出最後一個錯誤。"""
+    for i in range(TRIES):
+        try:
+            r = get(MIS_URL, params={"ex_ch": "|".join(chans), "json": 1, "delay": 0},
+                    headers={"User-Agent": "Mozilla/5.0"}, timeout=TIMEOUT)
+            r.raise_for_status()
+            return r.json()
+        except (requests.exceptions.RequestException, ValueError) as e:
+            if i == TRIES - 1:
+                raise
+            print(f"  MIS 第 {i + 1} 次失敗（{type(e).__name__}），{RETRY_WAIT} 秒後重試")
+            sleep(RETRY_WAIT)
+    raise RuntimeError("unreachable")
+
+
+def fetch_quotes(ids: list[str], get=requests.get, sleep=time.sleep) -> dict[str, Quote]:
+    """每檔同時查 tse_ 與 otc_（以有回傳者為準），另加加權指數 t00；每請求 ≤ 50 個代碼，逾時重試。"""
     chans = ["tse_t00.tw"] + [f"{ex}_{sid}.tw" for sid in dict.fromkeys(ids) for ex in ("tse", "otc")]
     out: dict[str, Quote] = {}
     for i in range(0, len(chans), BATCH):
-        r = get(MIS_URL, params={"ex_ch": "|".join(chans[i:i + BATCH]), "json": 1, "delay": 0},
-                headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
-        r.raise_for_status()
-        out.update(parse_quotes(r.json()))
+        out.update(parse_quotes(_get_json(get, chans[i:i + BATCH], sleep)))
     return out
