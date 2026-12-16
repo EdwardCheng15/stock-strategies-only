@@ -76,6 +76,7 @@ def parse_quotes(payload: dict) -> dict[str, Quote]:
 def _get_json(get, chans: list[str], sleep) -> dict:
     """單一批次：最多試 TRIES 次（開盤時 MIS 偶爾逾時或回 5xx）。全部失敗就拋出最後一個錯誤。"""
     for i in range(TRIES):
+        t0 = time.monotonic()
         try:
             r = get(MIS_URL, params={"ex_ch": "|".join(chans), "json": 1, "delay": 0},
                     headers={"User-Agent": "Mozilla/5.0"}, timeout=TIMEOUT)
@@ -83,8 +84,11 @@ def _get_json(get, chans: list[str], sleep) -> dict:
             return r.json()
         except (requests.exceptions.RequestException, ValueError) as e:
             if i == TRIES - 1:
+                print(f"  MIS 第 {i + 1} 次也失敗（{type(e).__name__}，耗時 {time.monotonic() - t0:.1f} 秒），放棄")
                 raise
-            print(f"  MIS 第 {i + 1} 次失敗（{type(e).__name__}），{RETRY_WAIT} 秒後重試")
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            print(f"  MIS 第 {i + 1} 次失敗（{type(e).__name__}，耗時 {time.monotonic() - t0:.1f} 秒"
+                  f"{f'，HTTP {status}' if status else ''}），{RETRY_WAIT} 秒後重試")
             sleep(RETRY_WAIT)
     raise RuntimeError("unreachable")
 

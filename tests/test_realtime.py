@@ -87,3 +87,21 @@ def test_fetch_raises_after_all_retries():
     except realtime.requests.exceptions.ReadTimeout:
         return
     raise AssertionError("should raise after retries")
+
+
+def test_retry_log_shows_elapsed_and_status(capsys):
+    class Bad:
+        status_code = 503
+
+        def raise_for_status(self):
+            raise realtime.requests.exceptions.HTTPError("503", response=self)
+
+    n = []
+
+    def get(url, params=None, headers=None, timeout=None):
+        n.append(1)
+        return Bad() if len(n) == 1 else _Resp()
+
+    realtime.fetch_quotes(["2330"], get=get, sleep=lambda s: None)
+    out = capsys.readouterr().out
+    assert "HTTP 503" in out and "秒" in out
