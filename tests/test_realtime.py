@@ -34,7 +34,7 @@ def test_fetch_batches_tse_and_otc():
 
     class R:
         def json(self):
-            return {"msgArray": []}
+            return {"msgArray": [{"c": "t00", "d": "20261216", "o": "1", "y": "1"}]}
 
         def raise_for_status(self):
             pass
@@ -65,43 +65,76 @@ class _Resp:
         pass
 
 
-def test_fetch_retries_after_timeouts():
-    calls, sleeps = [], []
-
-    def flaky(url, params=None, headers=None, timeout=None):
-        calls.append(timeout)
-        if len(calls) < 3:
-            raise realtime.requests.exceptions.ReadTimeout("slow")
-        return _Resp()
-
-    q = realtime.fetch_quotes(["2330"], get=flaky, sleep=sleeps.append)
-    assert "t00" in q and len(calls) == 3 and calls[0] >= 15 and len(sleeps) == 2
+class _Empty(_Resp):
+    def json(self):
+        return {"msgArray": []}
 
 
-def test_fetch_raises_after_all_retries():
-    def dead(url, params=None, headers=None, timeout=None):
-        raise realtime.requests.exceptions.ReadTimeout("slow")
+class _Http503(_Resp):
+    status_code = 503
 
-    try:
-        realtime.fetch_quotes(["2330"], get=dead, sleep=lambda s: None)
-    except realtime.requests.exceptions.ReadTimeout:
-        return
-    raise AssertionError("should raise after retries")
+    def raise_for_status(self):
+        raise realtime.requests.exceptions.HTTPError("503", response=self)
 
 
-def test_retry_log_shows_elapsed_and_status(capsys):
-    class Bad:
-        status_code = 503
+def _timeout(*a, **k):
+    raise realtime.requests.exceptions.ReadTimeout("slow")
 
-        def raise_for_status(self):
-            raise realtime.requests.exceptions.HTTPError("503", response=self)
 
+def test_hedge_first_success_wins_within_round():
     n = []
 
     def get(url, params=None, headers=None, timeout=None):
         n.append(1)
-        return Bad() if len(n) == 1 else _Resp()
+        if len(n) <= 2:
+            return _timeout()
+        return _Resp()
 
-    realtime.fetch_quotes(["2330"], get=get, sleep=lambda s: None)
+    sleeps = []
+    q = realtime.fetch_quotes(["2330"], get=get, sleep=sleeps.append)
+    assert "t00" in q and sleeps == []  # 同一輪 3 個請求中有一個成功 → 不需要下一輪
+
+
+def test_next_round_after_all_failed_and_logs_details(capsys):
+    n = []
+
+    def get(url, params=None, headers=None, timeout=None):
+        n.append(1)
+        if len(n) == 1:
+            return _Http503()
+        if len(n) <= 3:
+            return _timeout()
+        return _Resp()
+
+    sleeps = []
+    q = realtime.fetch_quotes(["2330"], get=get, sleep=sleeps.append)
     out = capsys.readouterr().out
-    assert "HTTP 503" in out and "秒" in out
+    assert "t00" in q and len(sleeps) == 1
+    assert "第 1 輪" in out and "HTTP 503" in out and "ReadTimeout" in out and "秒" in out
+
+
+def test_empty_msgarray_counts_as_failure():
+    n = []
+
+    def get(url, params=None, headers=None, timeout=None):
+        n.append(1)
+        return _Empty() if len(n) <= 3 else _Resp()
+
+    sleeps = []
+    q = realtime.fetch_quotes(["2330"], get=get, sleep=sleeps.append)
+    assert "t00" in q and len(sleeps) == 1
+
+
+def test_raises_after_all_rounds():
+    calls = []
+
+    def dead(url, params=None, headers=None, timeout=None):
+        calls.append(1)
+        return _timeout()
+
+    try:
+        realtime.fetch_quotes(["2330"], get=dead, sleep=lambda s: None)
+    except realtime.requests.exceptions.ReadTimeout:
+        assert len(calls) == realtime.ROUNDS * realtime.HEDGE
+        return
+    raise AssertionError("should raise after all rounds")

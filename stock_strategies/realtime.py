@@ -6,15 +6,20 @@ a / b 五檔賣價 / 買價（'_' 分隔）、d 日期 YYYYMMDD。
 from __future__ import annotations
 
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 
 import requests
 
 MIS_URL = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp"
 BATCH = 50
-TIMEOUT = 15
-TRIES = 3
-RETRY_WAIT = 3  # 秒；開盤瞬間 MIS 常回應慢，等一下再試
+# MIS 在盤中（尤其開盤瞬間）常常很慢：實測約三分之一的請求會卡住不回應。
+# 做法：每一輪同時發 HEDGE 個相同請求，取最先成功的；整輪都失敗才等 ROUND_WAIT 秒再來一輪，最多 ROUNDS 輪
+# （最壞約 ROUNDS × (TIMEOUT + ROUND_WAIT) ≈ 1.5 分鐘）。
+TIMEOUT = 10
+HEDGE = 3
+ROUNDS = 8
+ROUND_WAIT = 2
 
 
 def _num(v) -> float | None:
@@ -73,24 +78,45 @@ def parse_quotes(payload: dict) -> dict[str, Quote]:
     return out
 
 
+def _attempt(get, chans: list[str]):
+    """單一請求。回傳 (資料或 None, 例外或 None, 耗時秒)；空的 msgArray 也算失敗。"""
+    t0 = time.monotonic()
+    try:
+        r = get(MIS_URL, params={"ex_ch": "|".join(chans), "json": 1, "delay": 0},
+                headers={"User-Agent": "Mozilla/5.0"}, timeout=TIMEOUT)
+        r.raise_for_status()
+        data = r.json()
+        if not data.get("msgArray"):
+            raise ValueError("empty msgArray")
+        return data, None, time.monotonic() - t0
+    except (requests.exceptions.RequestException, ValueError) as e:
+        return None, e, time.monotonic() - t0
+
+
+def _describe(e: Exception, secs: float) -> str:
+    status = getattr(getattr(e, "response", None), "status_code", None)
+    return f"{type(e).__name__} {secs:.1f}秒" + (f" HTTP {status}" if status else "")
+
+
 def _get_json(get, chans: list[str], sleep) -> dict:
-    """單一批次：最多試 TRIES 次（開盤時 MIS 偶爾逾時或回 5xx）。全部失敗就拋出最後一個錯誤。"""
-    for i in range(TRIES):
-        t0 = time.monotonic()
+    last: Exception | None = None
+    for rnd in range(1, ROUNDS + 1):
+        ex = ThreadPoolExecutor(HEDGE)
         try:
-            r = get(MIS_URL, params={"ex_ch": "|".join(chans), "json": 1, "delay": 0},
-                    headers={"User-Agent": "Mozilla/5.0"}, timeout=TIMEOUT)
-            r.raise_for_status()
-            return r.json()
-        except (requests.exceptions.RequestException, ValueError) as e:
-            if i == TRIES - 1:
-                print(f"  MIS 第 {i + 1} 次也失敗（{type(e).__name__}，耗時 {time.monotonic() - t0:.1f} 秒），放棄")
-                raise
-            status = getattr(getattr(e, "response", None), "status_code", None)
-            print(f"  MIS 第 {i + 1} 次失敗（{type(e).__name__}，耗時 {time.monotonic() - t0:.1f} 秒"
-                  f"{f'，HTTP {status}' if status else ''}），{RETRY_WAIT} 秒後重試")
-            sleep(RETRY_WAIT)
-    raise RuntimeError("unreachable")
+            futs = [ex.submit(_attempt, get, chans) for _ in range(HEDGE)]
+            fails = []
+            for f in as_completed(futs):
+                data, err, secs = f.result()
+                if data is not None:
+                    return data
+                last = err
+                fails.append(_describe(err, secs))
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)  # 還在等待的請求最多再等 TIMEOUT 秒自然結束
+        print(f"  MIS 第 {rnd} 輪全部失敗（{'；'.join(fails)}）" + (f"，{ROUND_WAIT} 秒後再試" if rnd < ROUNDS else "，放棄"))
+        if rnd < ROUNDS:
+            sleep(ROUND_WAIT)
+    raise last  # type: ignore[misc]
 
 
 def fetch_quotes(ids: list[str], get=requests.get, sleep=time.sleep) -> dict[str, Quote]:
