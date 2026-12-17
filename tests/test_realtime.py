@@ -138,3 +138,23 @@ def test_raises_after_all_rounds():
         assert len(calls) == realtime.ROUNDS * realtime.HEDGE
         return
     raise AssertionError("should raise after all rounds")
+
+
+class _Html(_Resp):
+    status_code = 200
+    text = "<html>系統繁忙 busy-page</html>"
+
+    def json(self):
+        raise ValueError("Expecting value")
+
+
+def test_non_json_response_logs_status_and_body_snippet(capsys):
+    n = []
+
+    def get(url, params=None, headers=None, timeout=None):
+        n.append(1)
+        return _Html() if len(n) <= 3 else _Resp()
+
+    q = realtime.fetch_quotes(["2330"], get=get, sleep=lambda s: None)
+    out = capsys.readouterr().out
+    assert "t00" in q and "非 JSON" in out and "HTTP 200" in out and "busy-page" in out

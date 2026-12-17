@@ -85,7 +85,10 @@ def _attempt(get, chans: list[str]):
         r = get(MIS_URL, params={"ex_ch": "|".join(chans), "json": 1, "delay": 0},
                 headers={"User-Agent": "Mozilla/5.0"}, timeout=TIMEOUT)
         r.raise_for_status()
-        data = r.json()
+        try:
+            data = r.json()
+        except ValueError as e:  # MIS 過載時會回 HTML 錯誤頁：留下狀態碼與開頭，之後才查得出原因
+            raise ValueError(f"非 JSON（HTTP {r.status_code}）：{r.text[:80]!r}") from e
         if not data.get("msgArray"):
             raise ValueError("empty msgArray")
         return data, None, time.monotonic() - t0
@@ -95,7 +98,8 @@ def _attempt(get, chans: list[str]):
 
 def _describe(e: Exception, secs: float) -> str:
     status = getattr(getattr(e, "response", None), "status_code", None)
-    return f"{type(e).__name__} {secs:.1f}秒" + (f" HTTP {status}" if status else "")
+    return (f"{type(e).__name__} {secs:.1f}秒" + (f" HTTP {status}" if status else "")
+            + (f" {e}" if isinstance(e, ValueError) else ""))
 
 
 def _get_json(get, chans: list[str], sleep) -> dict:
